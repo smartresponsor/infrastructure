@@ -38,6 +38,12 @@ try {
   const original = await readFile(manifestPath, "utf8");
   const manifest = JSON.parse(original);
   assert.equal(manifest.overridesFrom, overridesFrom);
+  const runtimePath = path.join(root, "policy/console-tool-admission.json");
+  const runtimeWritten = run("--write-runtime");
+  assert.equal(runtimeWritten.status, 0, runtimeWritten.stderr);
+  assert.equal(JSON.parse(runtimeWritten.stdout).status, "CONSOLE_RUNTIME_ADMISSION_SYNCHRONIZED");
+  assert.equal(await readFile(runtimePath, "utf8"), original);
+  assert.equal(await readFile(manifestPath, "utf8"), original);
   const unchanged = run("--check");
   assert.equal(unchanged.status, 0, unchanged.stderr);
   assert.equal(JSON.parse(unchanged.stdout).status, "CONSOLE_TOOL_ADMISSION_PROJECTION_GREEN");
@@ -56,8 +62,23 @@ try {
     assert.equal(diagnostic.currentCount, 1);
     assert.equal(diagnostic.projectedCount, 1);
     assert.equal(await readFile(manifestPath, "utf8"), before, "--check must not rewrite the manifest");
+    assert.notEqual(run("--write-runtime").status, 0, "Drift must reject runtime synchronization");
+    assert.equal(await readFile(runtimePath, "utf8"), original, "Drift must not rewrite runtime");
+    assert.equal(await readFile(manifestPath, "utf8"), before, "Drift must not rewrite authority");
   }
+  await writeFile(manifestPath, original);
+  await writeFile(runtimePath, "stale");
+  assert.equal(run("--write-runtime").status, 0);
+  assert.equal(await readFile(runtimePath, "utf8"), original);
+  assert.equal(await readFile(manifestPath, "utf8"), original);
+  await copyFile(path.join(root, "policy/catalog.json"), path.join(adminRoot, "policy/catalog.json"));
+  await copyFile(path.join(root, "policy/console-tool-catalog-index.json"), path.join(adminRoot, "policy/console-tool-catalog-index.json"));
+  const same = run("--write-runtime", [adminRoot, adminRoot]);
+  assert.notEqual(same.status, 0);
+  assert.match(same.stderr, /directories must differ/);
+  assert.equal(await readFile(manifestPath, "utf8"), original);
   console.log("CONSOLE_ADMISSION_OVERRIDE_PROVENANCE_REGRESSION_PASS");
+  console.log("CONSOLE_RUNTIME_ADMISSION_SYNCHRONIZATION_PASS");
 } finally {
   await rm(root, { recursive: true, force: true });
 }
