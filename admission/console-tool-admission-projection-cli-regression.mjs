@@ -5,31 +5,34 @@ import os from "node:os";
 import path from "node:path";
 
 const root = await mkdtemp(path.join(os.tmpdir(), "console-admission-projection-cli-"));
-const manifestPath = path.join(root, "policy", "console-tool-admission.json");
+const adminRoot = path.join(root, "admin");
+const manifestPath = path.join(adminRoot, "policy", "console-tool-admission.json");
 const overridesFrom = "policy/console-tool-admission-overrides.json";
 
-function run(mode) {
-  const result = spawnSync(process.execPath, ["tool/console-tool-admission-projection-cli.mjs", mode], {
+function run(mode, roots = [root, adminRoot]) {
+  const result = spawnSync(process.execPath, ["tool/console-tool-admission-projection-cli.mjs", mode, ...roots], {
     cwd: root, encoding: "utf8", timeout: 10000,
   });
   assert.ifError(result.error);
   return result;
 }
 
-async function writeJson(relative, value) {
-  await writeFile(path.join(root, relative), JSON.stringify(value, null, 2) + "\n");
+async function writeJson(relative, value, targetRoot = root) {
+  await writeFile(path.join(targetRoot, relative), JSON.stringify(value, null, 2) + "\n");
 }
 
 try {
   await mkdir(path.join(root, "tool"));
   await mkdir(path.join(root, "policy"));
+  await mkdir(path.join(adminRoot, "policy"), { recursive: true });
   for (const file of ["console-tool-admission-projection-cli.mjs", "console-tool-admission-projection.mjs"]) {
     await copyFile(new URL(file, import.meta.url), path.join(root, "tool", file));
   }
 
   await writeJson("policy/console-tool-catalog-index.json", { fragments: ["policy/catalog.json"] });
   await writeJson("policy/catalog.json", { tools: [{ canonicalName: "read_.example.fixture.status" }] });
-  await writeJson(overridesFrom, { overrides: {} });
+  await writeJson(overridesFrom, { overrides: {} }, adminRoot);
+  assert.equal(run("--write", []).status, 2, "Missing explicit roots must fail");
   const written = run("--write");
   assert.equal(written.status, 0, written.stderr);
   const original = await readFile(manifestPath, "utf8");
@@ -43,7 +46,7 @@ try {
     ["wrong", { ...manifest, overridesFrom: "policy/unrelated.json" }],
     ["missing", Object.fromEntries(Object.entries(manifest).filter(([key]) => key !== "overridesFrom"))],
   ]) {
-    await writeJson("policy/console-tool-admission.json", broken);
+    await writeJson("policy/console-tool-admission.json", broken, adminRoot);
     const before = await readFile(manifestPath, "utf8");
     const checked = run("--check");
     assert.equal(checked.status, 1, `Override source (${variant}) must drift: ${checked.stdout}${checked.stderr}`);
