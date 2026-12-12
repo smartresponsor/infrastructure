@@ -17,7 +17,9 @@ class TestRange(unittest.TestCase):
   env={**self.env,"SCAN_EVENT":"pull_request","SCAN_BASE_PR":self.base,"SCAN_HEAD":self.head,"SCAN_FULL_HISTORY":"false",**kw}
   return subprocess.run(["bash",str(SCRIPT),"plan"],env=env,cwd=self.root,text=True,capture_output=True,timeout=20)
  def test_workflow_checkout_contract(self):
-  text=(SCRIPT.parent.parent/".github/workflows/security-reusable.yml").read_text()
+  workflow=os.environ.get("CONSOLE_MCP_SECURITY_WORKFLOW")
+  self.assertTrue(workflow,"Set CONSOLE_MCP_SECURITY_WORKFLOW to the reviewed consumer workflow file")
+  text=pathlib.Path(workflow).read_text(encoding="utf-8")
   self.assertEqual(text.count("actions/checkout@v4"),2)
   self.assertEqual(text.count("fetch-depth: 0"),2)
   self.assertEqual(text.count("persist-credentials: false"),2)
