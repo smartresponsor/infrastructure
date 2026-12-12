@@ -1,14 +1,19 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { scanConsoleRegistrations } from "./console-registration-ast.mjs";
+import { pathToFileURL } from "node:url";
 import { projectConsoleToolAdmission } from "./console-tool-admission-projection.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const [root, policyRoot, ...extra] = process.argv.slice(2);
+if (!root || !policyRoot || extra.length || !path.isAbsolute(root) || !path.isAbsolute(policyRoot)) {
+  console.error("usage: node " + path.basename(process.argv[1]) + " <absolute-catalog-root> <absolute-policy-root>");
+  process.exit(2);
+}
+// Registration analysis uses the consumer checkout and its installed TypeScript.
+const { scanConsoleRegistrations } = await import(pathToFileURL(path.join(root, "tool", "console-registration-ast.mjs")).href);
 const readText = (relative) => readFile(path.join(root, relative), "utf8");
-const manifest = JSON.parse(await readText("policy/console-tool-admission.json"));
+const manifest = JSON.parse(await readFile(path.join(policyRoot, "policy/console-tool-admission.json"), "utf8"));
 const errors = [];
-const projectedManifest = await projectConsoleToolAdmission(root);
+const projectedManifest = await projectConsoleToolAdmission(root, policyRoot);
 if (JSON.stringify(manifest) !== JSON.stringify(projectedManifest)) {
   errors.push("admission manifest drifted from catalog fragments plus semantic overrides");
 }

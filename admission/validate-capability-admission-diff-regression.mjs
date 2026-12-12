@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 const root = await mkdtemp(path.join(os.tmpdir(), "admission-diff-report-"));
+const adminRoot = path.join(root, "admin");
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
 Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull, GIT_TERMINAL_PROMPT: "0" });
 const git = (...args) => {
@@ -16,8 +17,8 @@ const git = (...args) => {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 };
-const run = () => {
-  const result = spawnSync(process.execPath, ["tool/validate-capability-admission-diff.mjs"], {
+const run = (roots = [root, adminRoot]) => {
+  const result = spawnSync(process.execPath, ["tool/validate-capability-admission-diff.mjs", ...roots], {
     cwd: root, env, encoding: "utf8", timeout: 10000,
   });
   assert.ifError(result.error);
@@ -26,7 +27,7 @@ const run = () => {
 const setUpstream = branch => git("branch", "--set-upstream-to=" + branch);
 try {
   git("init", "-b", "fixture");
-  for (const dir of ["tool", "src/tool", "policy"]) await mkdir(path.join(root, dir), { recursive: true });
+  for (const dir of ["tool", "src/tool", "policy", "admin/policy"]) await mkdir(path.join(root, dir), { recursive: true });
   await copyFile(new URL("validate-capability-admission-diff.mjs", import.meta.url),
     path.join(root, "tool", "validate-capability-admission-diff.mjs"));
   await writeFile(path.join(root, "fixture.txt"), "initial baseline\n");
@@ -35,12 +36,15 @@ try {
   const emptyBase = git("rev-parse", "HEAD");
   git("branch", "empty-baseline");
   await writeFile(path.join(root, "src", "tool", "catalog.ts"), 'export const names = ["read_.fixture.example"];\n');
-  await writeFile(path.join(root, "policy", "console-tool-admission.json"), '{"declarations":[]}\n');
+  await writeFile(path.join(adminRoot, "policy", "console-tool-admission.json"), '{"declarations":[]}\n');
+  // A conflicting consumer copy must not become policy authority.
+  await writeFile(path.join(root, "policy", "console-tool-admission.json"), "not JSON");
   git("add", "src/tool/catalog.ts", "policy/console-tool-admission.json");
   git("commit", "-m", "fixture with catalog");
   git("branch", "shared-baseline");
   git("branch", "unrelated-baseline", git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-m", "unrelated root"));
 
+  assert.equal(run([]).status, 2, "Explicit roots required");
   const noUpstream = run();
   assert.equal(noUpstream.status, 0, noUpstream.stderr);
   assert.deepEqual(JSON.parse(noUpstream.stdout), { ok: true, status: "ADMISSION_DIFF_SKIPPED_NO_UPSTREAM" });
