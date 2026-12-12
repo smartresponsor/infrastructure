@@ -1,23 +1,21 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { projectConsoleToolAdmission, stableAdmissionJson } from "./console-tool-admission-projection.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const target = path.join(root, "policy", "console-tool-admission.json");
-const projected = await projectConsoleToolAdmission(root);
+const [mode, catalogRoot, policyRoot, ...extra] = process.argv.slice(2);
+if (!["--check", "--write"].includes(mode) || !catalogRoot || !policyRoot || extra.length
+    || !path.isAbsolute(catalogRoot) || !path.isAbsolute(policyRoot)) {
+  console.error("usage: node console-tool-admission-projection-cli.mjs --check|--write <absolute-catalog-root> <absolute-policy-root>");
+  process.exit(2);
+}
+const target = path.join(policyRoot, "policy", "console-tool-admission.json");
+const projected = await projectConsoleToolAdmission(catalogRoot, policyRoot);
 const projectedText = stableAdmissionJson(projected);
-const mode = process.argv[2] ?? "--check";
 
 if (mode === "--write") {
   await fs.writeFile(target, projectedText, "utf8");
   console.log(JSON.stringify({ ok: true, status: "CONSOLE_TOOL_ADMISSION_PROJECTED", declarationCount: projected.declarations.length }));
   process.exit(0);
-}
-
-if (mode !== "--check") {
-  console.error("usage: node tool/console-tool-admission-projection-cli.mjs [--check|--write]");
-  process.exit(2);
 }
 
 const current = JSON.parse(await fs.readFile(target, "utf8"));
@@ -40,5 +38,5 @@ console.log(JSON.stringify({
   ok: true,
   status: "CONSOLE_TOOL_ADMISSION_PROJECTION_GREEN",
   declarationCount: projected.declarations.length,
-  overrideCount: Object.keys(JSON.parse(await fs.readFile(path.join(root, "policy", "console-tool-admission-overrides.json"), "utf8")).overrides ?? {}).length,
+  overrideCount: Object.keys(JSON.parse(await fs.readFile(path.join(policyRoot, "policy", "console-tool-admission-overrides.json"), "utf8")).overrides ?? {}).length,
 }));

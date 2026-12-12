@@ -1,11 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export async function projectConsoleToolAdmission(root) {
+export async function projectConsoleToolAdmission(root, policyRoot = root) {
   const indexPath = "policy/console-tool-catalog-index.json";
   const index = JSON.parse(await fs.readFile(path.join(root, indexPath), "utf8"));
   const overridePath = "policy/console-tool-admission-overrides.json";
-  const overrideConfig = JSON.parse(await fs.readFile(path.join(root, overridePath), "utf8"));
+  const overrideConfig = JSON.parse(await fs.readFile(path.join(policyRoot, overridePath), "utf8"));
   const defaults = overrideConfig.defaults ?? {};
   const overrides = overrideConfig.overrides ?? {};
   const declarations = [];
