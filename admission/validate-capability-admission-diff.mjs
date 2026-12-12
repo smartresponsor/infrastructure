@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const [root, policyRoot, ...extra] = process.argv.slice(2);
+if (!root || !policyRoot || extra.length || !path.isAbsolute(root) || !path.isAbsolute(policyRoot)) {
+  console.error("usage: node " + path.basename(process.argv[1]) + " <absolute-catalog-root> <absolute-policy-root>");
+  process.exit(2);
+}
 const catalogPath = "src/tool/catalog.ts";
 const parseNames = (text) => [...text.matchAll(/"((?:read_|write)\.[^"]+)"/g)].map((match) => match[1]);
 // Keep stdout/stderr machine-readable even when a Git subprocess fails.
@@ -31,7 +34,7 @@ try {
 }
 const currentCatalog = await readFile(path.join(root, catalogPath), "utf8");
 
-const manifest = JSON.parse(await readFile(path.join(root, "policy", "console-tool-admission.json"), "utf8"));
+const manifest = JSON.parse(await readFile(path.join(policyRoot, "policy", "console-tool-admission.json"), "utf8"));
 const declarations = new Map((manifest.declarations ?? []).map((item) => [item.name, item]));
 const base = new Set(parseNames(baseCatalog));
 const current = new Set(parseNames(currentCatalog));
