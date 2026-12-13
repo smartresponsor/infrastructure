@@ -42,7 +42,7 @@ if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2])
     raise OSError(ctypes.get_errno(), 'Atomic dist exchange failed')
 PY
 setfacl -m u:console-mcp-visible:r-- "$root/ops/ubuntu/script/visible-worker.py" "$root/ops/ubuntu/script/desktop-agent-client.py"
-setfacl -R -m u:console-mcp-visible:r-X /home/alex/smartresponse/mcp/looping/browsing/playwright-worker/src /home/alex/smartresponse/mcp/looping/browsing/playwright-worker/node_modules
+setfacl -R -m u:console-mcp-visible:r-X /home/alex/smartresponse/mcp/browser-mcp/playwright-worker/src /home/alex/smartresponse/mcp/browser-mcp/playwright-worker/node_modules
 install -d -m 0755 /etc/systemd/system/console-mcp-browser.service.d
 python3 - <<'INDEPENDENCE'
 from pathlib import Path
