@@ -1,36 +1,32 @@
-# Legacy ENG-16 workspace ACL recovery and qualification
+# Retired ENG-16 workspace ACL transaction
 
-This is historical migration/recovery code, not the target Single Owner
-engineering model (MCPEX #583, M9). Do not provision new named-user ACLs
-for routine Git or builds, and do not use this suite as a new owner gate.
-The existing provision scripts are retained pending verified host retirement
-and journal reconciliation. A privileged operator must independently verify
-the source, exact targets, existing journal and authorization before any
-historical recovery. Never run apply or recover automatically.
+M9 (MCPEX #583, #578) eliminates the historical ENG-16 two-principal
+ACL provisioning scheme. Native engineering operations run as alex
+(UID 1000); runtime services have separate release and state access.
+Do not grant console-mcp shared write access to engineering repositories.
 
-The legacy transaction targeted only workspaces and Console generated dist.
-It excluded source repositories, .git, credentials and private runtime state.
-Its durable journal is /var/lib/console-mcp-ownership/transaction.json.
-Do not remove or overwrite a surviving journal, retry an ambiguous operation,
-or treat a missing journal as proof that all historical ACLs were retired.
-Preserve inode/metadata verification, rollback and concurrency denials.
+The complete retired implementation (workspace-ownership.sh,
+ownership-preflight.py, ownership-transaction.py) and all four original
+qualification files remain at the exact
+[Infrastructure pre-retirement commit 958c8976](https://github.com/smartresponsor/infrastructure/tree/958c897686935238d01b6e9c75218a4b550bd916).
+Before source retirement, the archived suite passed shell syntax, static
+entrypoint/negative checks, 6 preflight, 1 real ACL and 14 multi-target
+transaction fixtures as the non-root engineering user. No current
+tracked callers outside that suite were found across the surveyed
+component repositories. Historical extraction inventory TSVs are
+provenance, not active installation manifests.
 
-## Non-mutating local regression
+This is source retirement only: do not execute historical apply or
+recover, rewrite receipts, or delete rollback snapshots. The old
+transaction targeted workspaces and Console generated dist; its durable
+journal path was /var/lib/console-mcp-ownership/transaction.json. That
+directory was not visible in the Bootstrap namespace at retirement;
+this is not proof of host-level absence or journal reconciliation.
+Any surviving historical state needs separately authorized read-only
+review and an explicit disposition before removal. Preserve exact
+archived source, inode/metadata evidence and rollback records.
 
-Run from the Infrastructure repository root, as the engineering user, without
-sudo (ACL tools must already be installed):
-
-```sh
-bash -n provision/workspace-ownership.sh
-node qualification/workspace-ownership-regression.mjs
-python3 -B qualification/ownership-preflight-regression.py
-python3 -B qualification/ownership-real-acl-regression.py
-python3 -B qualification/ownership-multitarget-regression.py
-```
-
-These use isolated test fixtures; they neither authorize nor execute a
-production ownership migration. Source provenance and earlier operating
-instructions are retained in Console Git history at
-[83e763c4](https://github.com/smartresponsor/console-mcp/blob/83e763c401a632f66df21b89e5b9d3b3d634cb92/ops/ubuntu/WORKSPACE-OWNERSHIP.md).
-The target engineering path is native Git/file operations as alex with
-scoped service identities, not ACL handoffs.
+Current engineering Git ownership protections, genuine transaction
+exclusion, deployment rollback, Watchdog, and runtime-state/desktop
+access permissions are not retired by this change. No host ACL
+modification is performed by this source change.
