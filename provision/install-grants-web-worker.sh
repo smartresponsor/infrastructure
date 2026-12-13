@@ -16,8 +16,8 @@ check() {
   test -r "$source_unit" || { echo "Missing dedicated unit" >&2; return 1; }
   test -r /etc/console-mcp/browsing.env || { echo "Missing token-bearing browsing.env" >&2; return 1; }
   test -r "$base/dist/service/grants-browser-session.js" || { echo "Compile Console MCP grants module using npm run build before installation" >&2; return 1; }
-  test -r /home/alex/smartresponse/mcp/looping/browsing/playwright-worker/src/worker.js || return 1
-  node --check /home/alex/smartresponse/mcp/looping/browsing/playwright-worker/src/worker.js
+  test -r /home/alex/smartresponse/mcp/browser-mcp/playwright-worker/src/worker.js || return 1
+  node --check /home/alex/smartresponse/mcp/browser-mcp/playwright-worker/src/worker.js
   systemd-analyze verify "$source_unit" >/dev/null
   [[ "$(systemctl show "$browser_unit" --property=ActiveState --value)" == "active" ]] || { echo "Grants Edge not active" >&2; return 1; }
   for p in 9223 9224 9230; do cdp_instance "$p" >/dev/null; done
