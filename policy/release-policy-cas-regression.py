@@ -669,11 +669,26 @@ class OwnerLifecycleTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError,'CONTROLLER_LOCK_CUSTODY'):
                         cas._check_controller_lock_at(directory,controller.name,fd,os.geteuid())
                 finally:os.close(fd)
-            for mode in (0o666,0o660,0o646,0o755,0o4644):
+            for mode in (0o666,0o660,0o646,0o755):
                 controller.chmod(mode)
                 with self.assertRaisesRegex(RuntimeError,'CONTROLLER_LOCK_CUSTODY'):
                     cas._open_controller_lock_at(directory,controller.name,os.geteuid())
             controller.chmod(0o644)
+            # Some unprivileged sandboxes deny setting setuid even on a
+            # temporary file. Exercise the same rejection using only synthetic
+            # mode metadata for this exact inode; never create a setuid file.
+            original_fstat=os.fstat
+            identity=controller.stat()
+            def setuid_fixture(fd):
+                metadata=original_fstat(fd)
+                if (metadata.st_dev,metadata.st_ino)==(identity.st_dev,identity.st_ino):
+                    fields=list(metadata)
+                    fields[0]=metadata.st_mode | stat.S_ISUID
+                    return os.stat_result(fields)
+                return metadata
+            with patch.object(cas.os,'fstat',side_effect=setuid_fixture):
+                with self.assertRaisesRegex(RuntimeError,'CONTROLLER_LOCK_CUSTODY'):
+                    cas._open_controller_lock_at(directory,controller.name,os.geteuid())
             with patch.object(cas.os,'getxattr',return_value=b'extended ACL'):
                 with self.assertRaisesRegex(RuntimeError,'EXTENDED_ACL'):
                     cas._open_controller_lock_at(directory,controller.name,os.geteuid())
