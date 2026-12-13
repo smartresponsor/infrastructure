@@ -5,10 +5,10 @@ After=network.target
 [Service]
 User=console-mcp-visible
 Group=console-mcp-visible
-SupplementaryGroups=console-mcp-desktop smartresponse
+SupplementaryGroups=console-mcp-desktop
 WorkingDirectory=/var/lib/console-mcp-visible
 EnvironmentFile=/etc/console-mcp/visible-worker.env
-ExecStart=/usr/bin/python3 /home/alex/smartresponse/mcp/console-mcp/ops/ubuntu/script/visible-worker.py
+ExecStart=/usr/bin/python3 -I -B ${BROWSER_MCP_VISIBLE_WRAPPER}
 Restart=on-failure
 RestartSec=5
 StateDirectory=console-mcp-visible
