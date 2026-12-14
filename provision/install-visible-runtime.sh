@@ -13,12 +13,14 @@ worker_entry="$base/browsing-releases/$1/$2/playwright-worker/src/worker.js"
 wrapper="$root/ops/ubuntu/script/visible-worker.py"
 package="$(realpath -- "$(dirname "$(realpath -- "$0")")/..")"
 unit="$package/service/console-mcp-visible-worker.service"
+edge_unit="$package/service/user/console-mcp-visible-edge.service"
+agent_unit="$package/service/user/console-mcp-desktop-agent.service"
 # Trust only a root-owned reviewed Infrastructure package and sealed releases.
 # Reject symlinks, shared-writable paths and non-regular source members.
-python3 - "$root" "$worker_entry" "$wrapper" "$unit" <<'CHECK'
+python3 - "$root" "$worker_entry" "$wrapper" "$unit" "$edge_unit" "$agent_unit" <<'CHECK'
 from pathlib import Path
 import stat, sys
-root, worker, wrapper, unit = map(Path, sys.argv[1:])
+root, worker, wrapper, unit, edge_unit, agent_unit = map(Path, sys.argv[1:])
 def protected(path, directory=False):
     if not path.is_absolute():
         raise SystemExit('VISIBLE_RELEASE_PATH_INVALID')
@@ -33,8 +35,7 @@ def protected(path, directory=False):
             raise SystemExit('VISIBLE_RELEASE_FILE_REQUIRED: '+str(member))
 for member in (worker, wrapper, unit, root/'dist/service/visible-browser-session.js',
                root/'ops/ubuntu/config/console-mcp-desktop.tmpfiles',
-               root/'ops/ubuntu/systemd/user/console-mcp-visible-edge.service',
-               root/'ops/ubuntu/systemd/user/console-mcp-desktop-agent.service'):
+               edge_unit, agent_unit):
     protected(member)
 protected(worker.parent.parent/'node_modules', directory=True)
 directory = Path('/etc/systemd/system/console-mcp-visible-worker.service.d')
@@ -78,7 +79,7 @@ install -o root -g root -m 0644 "$unit" /etc/systemd/system/console-mcp-visible-
 mv -T -- "$binding_tmp" /etc/systemd/system/console-mcp-visible-worker.service.d/99-release-worker.conf
 trap - EXIT
 install -d -o alex -g alex -m 0755 /home/alex/.config/systemd/user
-install -o alex -g alex -m 0644 "$root/ops/ubuntu/systemd/user/console-mcp-visible-edge.service" "$root/ops/ubuntu/systemd/user/console-mcp-desktop-agent.service" /home/alex/.config/systemd/user/
+install -o alex -g alex -m 0644 "$edge_unit" "$agent_unit" /home/alex/.config/systemd/user/
 install -d -m 0755 /etc/systemd/system/console-mcp-browser.service.d
 python3 - <<'INDEPENDENCE'
 from pathlib import Path
