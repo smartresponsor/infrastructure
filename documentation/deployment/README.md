@@ -109,3 +109,21 @@ The core/watchdog shared state-bind assertions moved to the canonical
 renderer fixture; Console retains its actual runtime-maintenance tests.
 This is source qualification only, not authorization to enable the
 historical repository-write worker or modify any installed unit.
+
+## M9: independent premerge producer boundary
+
+Existing policy v3 admits one signed Console bundle and exact hashes of
+the three installed premerge operators. Its source parser, import and
+artifact verification deliberately require signed snapshot parity and
+reject non-dist additions. The administrative canonical sealer is a
+different producer; its externally supplied operator payload/provenance
+must not be inserted into the legacy premerge artifact or treated as a
+premerge acceptance receipt. Preserve the three required Console
+operator copies and historical provisioner pins until a separately
+reviewed successor admission contract binds every external source,
+operator identity and output inventory. No schema-v3 reinterpretation,
+receipt replay, privilege or sandbox changes. The Console administrative
+sealer source itself is not required by that v3 gate.
+
+Run python3 -I -B qualification/premerge-source-boundary-regression.py
+for offline contract checks. Native premerge acceptance is not implied.
