@@ -369,19 +369,27 @@ class PolicyCasTest(unittest.TestCase):
                 result=test_replace_if_generation(p,p.with_name("lock"),cas.generation(p.read_bytes()),"new",30,{"schemaVersion":1,"authorizedSha":"b"*40,"enabledOperations":["prepare"]})
             self.assertEqual(result["expiresAt"],131)
 
+def historical_prepare_policy(desired, previous):
+    return dict(desired, authorizationLease={'owner':'one','expiresAt':130},
+                ownerLifecycle=dict(schemaVersion=1,state='held',action='acquire',
+                    owner='one',previousGeneration=previous,transitionId='a'*32,
+                    attestationSha256='c'*64))
+
+
 class ManagedAttestationTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.base=Path(self.temp.name);self.policy=self.base/'policy';self.lock=self.base/'lock'
-        self.raw=json.dumps(dict(schemaVersion=1,authorizedSha='a'*40,enabledOperations=[])).encode()
-        self.policy.write_bytes(self.raw);self.policy.chmod(0o600)
         self.desired=dict(schemaVersion=1,authorizedSha='b'*40,sourcePath='/fixture/source',enabledOperations=['prepare'])
+        self.old=historical_prepare_policy(self.desired,'d'*64)
+        self.raw=json.dumps(self.old).encode()
+        self.policy.write_bytes(self.raw);self.policy.chmod(0o600)
         self.pin='c'*64
     def run_managed(self,attest):
         return cas._replace_if_generation(self.policy,self.lock,cas.generation(self.raw),'one',30,
-            self.desired,100,os.geteuid(),binding_check=attest,lifecycle='acquire')
+            self.old,131,os.geteuid(),binding_check=attest,lifecycle='release')
     def test_retired_authority_entrypoints_absent(self):
-        for name in ('owner_transition','replace_if_generation','_bound_phase','replace_bound_phase_if_generation'):
+        for name in ('owner_transition','replace_if_generation','_bound_phase','replace_bound_phase_if_generation','_acquire_owner_with_witness'):
             self.assertFalse(hasattr(cas,name),name)
     def test_attestation_under_real_lock(self):
         def attest():
@@ -390,7 +398,7 @@ class ManagedAttestationTest(unittest.TestCase):
             return self.pin
         result=self.run_managed(attest)
         self.assertEqual(result['attestationSha256'],self.pin)
-        self.assertEqual(test_inspect(self.policy)['policy']['enabledOperations'],['prepare'])
+        self.assertEqual(test_inspect(self.policy)['policy']['enabledOperations'],[])
     def test_invalid_attestation(self):
         with self.assertRaisesRegex(RuntimeError,'BINDING_INVALID'):self.run_managed(lambda:'bad')
         self.assertEqual(self.policy.read_bytes(),self.raw)
@@ -424,12 +432,16 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.policy.write_text(json.dumps(self.initial));self.policy.chmod(0o600)
         self.desired=dict(schemaVersion=1,authorizedSha='b'*40,sourcePath='/fixture/source',enabledOperations=['prepare'])
     def snapshot(self):return test_inspect(self.policy)
+    def seed_historical_acquisition(self):
+        old=historical_prepare_policy(self.desired,self.snapshot()['generation'])
+        self.policy.write_text(json.dumps(old))
+        return dict(generation=self.snapshot()['generation'],expiresAt=130)
     def transition(self,action,owner='one',now=100,seconds=30,desired=None,expected=None,attest=lambda:'c'*64):
         s=self.snapshot()
         return cas._replace_if_generation(self.policy,self.lock,expected or s['generation'],owner,seconds,
             desired if desired is not None else s['policy'],now,os.geteuid(),binding_check=attest,lifecycle=action)
     def test_expired_owner_cannot_be_stolen_and_explicit_release(self):
-        first=self.transition('acquire',desired=self.desired)
+        first=self.seed_historical_acquisition()
         self.assertEqual(first['expiresAt'],130)
         original=self.policy.read_bytes()
         for now in (101,131):
@@ -444,11 +456,12 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.assertIsNone(released['expiresAt']);self.assertEqual(released['ownerLifecycle']['previousGeneration'],first['generation'])
         self.assertEqual(self.snapshot()['policy']['enabledOperations'],[])
         self.assertNotIn('authorizationLease',self.snapshot()['policy'])
-        next_owner=self.transition('acquire',owner='two',now=132,desired=self.desired)
-        self.assertEqual(next_owner['owner'],'two')
-        self.assertNotEqual(next_owner['generation'],first['generation'])
+        before=self.policy.read_bytes()
+        with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_ACQUISITION_RETIRED'):
+            self.transition('acquire',owner='two',now=132,desired=self.desired)
+        self.assertEqual(self.policy.read_bytes(),before)
     def test_renewal_retired_and_generation_still_enforced(self):
-        first=self.transition('acquire',desired=self.desired)
+        first=self.seed_historical_acquisition()
         before=self.policy.read_bytes()
         for now in (101,131):
             with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_RENEWAL_RETIRED'):
@@ -459,7 +472,7 @@ class OwnerLifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(cas.PolicyConflict,'MANAGED_LIFECYCLE_REQUIRED'):
             test_replace_if_generation(self.policy,self.lock,first['generation'],'one',30,self.desired,now=106)
     def test_historical_renew_marker_still_releasable(self):
-        self.transition('acquire',desired=self.desired)
+        self.seed_historical_acquisition()
         old=self.snapshot()['policy']
         old['ownerLifecycle']['action']='renew'
         self.policy.write_text(json.dumps(old))
@@ -468,15 +481,16 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.assertEqual(self.snapshot()['policy']['enabledOperations'],[])
     def test_legacy_active_and_forged_marker_denied(self):
         self.policy.write_text(json.dumps(dict(self.initial,enabledOperations=['prepare'])))
-        with self.assertRaisesRegex(cas.PolicyConflict,'LEGACY_AUTHORIZATION_REVIEW_REQUIRED'):
+        with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_ACQUISITION_RETIRED'):
             self.transition('acquire',desired=self.desired)
         self.policy.write_text(json.dumps(self.initial))
         with self.assertRaisesRegex(cas.PolicyConflict,'MANAGED_LIFECYCLE_REQUIRED'):
             test_replace_if_generation(self.policy,self.lock,self.snapshot()['generation'],'one',30,dict(self.desired,ownerLifecycle={}),now=100)
+        self.seed_historical_acquisition()
         with self.assertRaisesRegex(RuntimeError,'ATTESTATION_REQUIRED'):
-            self.transition('acquire',desired=self.desired,attest=None)
+            self.transition('release',now=131,attest=None)
     def test_real_lock_and_clock_recheck(self):
-        self.transition('acquire',desired=self.desired)
+        self.seed_historical_acquisition()
         def attest():
             with self.lock.open('rb') as lock:
                 with self.assertRaises(BlockingIOError):cas.fcntl.flock(lock,cas.fcntl.LOCK_EX|cas.fcntl.LOCK_NB)
@@ -490,7 +504,7 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.assertEqual(self.policy.read_bytes(),before)
 
     def test_handoff_keeps_both_locks_through_publication(self):
-        first=self.transition('acquire',desired=self.desired)
+        first=self.seed_historical_acquisition()
         controller=self.base/'controller.lock';controller.touch(mode=0o600)
         record=dict(schemaVersion=1,owner='one',policyGeneration=first['generation'],phase='committed',checkpoint='fixture')
         pin=cas.generation(json.dumps(record,sort_keys=True,separators=(',',':')).encode())
@@ -520,8 +534,10 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.assertEqual(receipt['ownerLifecycle']['state'],'released')
         self.assertEqual(self.snapshot()['policy']['enabledOperations'],[])
         with controller.open('rb') as lock:cas.fcntl.flock(lock,cas.fcntl.LOCK_EX|cas.fcntl.LOCK_NB)
-        next_owner=self.transition('acquire',owner='two',now=132,desired=self.desired)
-        self.assertEqual(next_owner['owner'],'two')
+        before=self.policy.read_bytes()
+        with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_ACQUISITION_RETIRED'):
+            self.transition('acquire',owner='two',now=132,desired=self.desired)
+        self.assertEqual(self.policy.read_bytes(),before)
 
     def test_explicit_expired_legacy_release_is_transaction_bound(self):
         legacy=dict(self.initial,enabledOperations=['prepare','validate'],authorizationLease={'owner':'one','expiresAt':130})
@@ -558,56 +574,28 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.assertEqual(self.snapshot()['policy']['enabledOperations'],[])
         self.assertNotIn('authorizationLease',self.snapshot()['policy'])
         with self.assertRaises(cas.PolicyConflict):release()
-        self.transition('acquire',owner='two',now=132,desired=self.desired)
+        with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_ACQUISITION_RETIRED'):
+            self.transition('acquire',owner='two',now=132,desired=self.desired)
 
-    def test_acquire_requires_released_marker_and_holds_dual_locks(self):
-        controller=self.base/'controller.lock';controller.touch(mode=0o600);controller.chmod(0o644)
-        def acquire(s,record,pin,desired=None):
-            return cas._acquire_owner_with_witness(self.policy,self.lock,controller,s['generation'],'two',30,
-                self.desired if desired is None else desired,pin,lambda *args:record,
-                trusted_uid=os.geteuid(),now=132)
-        with self.assertRaisesRegex(cas.PolicyConflict,'EXPLICIT_RELEASE_REQUIRED'):
-            acquire(self.snapshot(),{},'f'*64)
-        first=self.transition('acquire',desired=self.desired)
-        with self.assertRaisesRegex(cas.PolicyConflict,'EXPLICIT_RELEASE_REQUIRED'):
-            acquire(self.snapshot(),{},'f'*64)
-        self.transition('release',now=131)
-        released=self.snapshot();before=self.policy.read_bytes()
-        record=dict(schemaVersion=1,owner='two',policyGeneration=released['generation'],phase='released',
-            releasedMarker=released['policy']['ownerLifecycle'],desiredPolicy=self.desired,leaseSeconds=30,activationEligible=False)
-        pin=cas.generation(json.dumps(record,sort_keys=True,separators=(',',':')).encode())
-        self.lock.unlink()
-        with self.assertRaises(FileNotFoundError):acquire(released,record,pin)
+    def test_acquisition_denied_before_lock_or_witness(self):
+        self.assertFalse(hasattr(cas,'_acquire_owner_with_witness'))
+        def denied_witness():
+            self.fail('retired acquisition must not attest')
+        def denied():
+            before=self.policy.read_bytes()
+            with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_ACQUISITION_RETIRED'):
+                self.transition('acquire',owner='two',now=132,desired=self.desired,attest=denied_witness)
+            self.assertEqual(self.policy.read_bytes(),before)
+        denied()
         self.assertFalse(self.lock.exists())
-        self.lock.touch(mode=0o600)
-        with controller.open('rb') as lock:
-            cas.fcntl.flock(lock,cas.fcntl.LOCK_EX|cas.fcntl.LOCK_NB)
-            with self.assertRaisesRegex(cas.PolicyConflict,'CONTROLLER_BUSY'):acquire(released,record,pin)
-        with self.assertRaisesRegex(cas.PolicyConflict,'ACQUIRE_WITNESS_DRIFT'):
-            acquire(released,record,'f'*64)
-        for change in ({'releasedMarker':{}},{'leaseSeconds':31},{'activationEligible':True},{'owner':'other'}):
-            with self.assertRaisesRegex(RuntimeError,'ACQUIRE_WITNESS_INVALID'):
-                acquire(released,dict(record,**change),pin)
-        with self.assertRaisesRegex(ValueError,'ACQUIRE_SCOPE_INVALID'):
-            acquire(released,record,pin,dict(self.desired,enabledOperations=['prepare','validate']))
-        self.assertEqual(self.policy.read_bytes(),before)
-        original=cas._write_atomic_at
-        def publish(*args):
-            for path in (self.lock,controller):
-                with path.open('rb') as lock:
-                    with self.assertRaises(BlockingIOError):cas.fcntl.flock(lock,cas.fcntl.LOCK_EX|cas.fcntl.LOCK_NB)
-            return original(*args)
-        with patch.object(cas,'_write_atomic_at',side_effect=publish):
-            receipt=acquire(released,record,pin)
-        self.assertEqual(receipt['attestationSha256'],pin)
-        self.assertEqual(receipt['ownerLifecycle']['action'],'acquire')
-        self.assertEqual(receipt['expiresAt'],162)
-        self.assertEqual(self.snapshot()['policy']['enabledOperations'],['prepare'])
-        with self.assertRaisesRegex(cas.PolicyConflict,'EXPLICIT_RELEASE_REQUIRED'):
-            acquire(released,record,pin)
+        self.seed_historical_acquisition()
+        denied()
+        self.assertFalse(self.lock.exists())
+        self.transition('release',now=131)
+        denied()
 
     def test_managed_validate_transition(self):
-        first=self.transition('acquire',desired=self.desired)
+        first=self.seed_historical_acquisition()
         controller=self.base/'controller.lock';controller.touch(mode=0o600);controller.chmod(0o644)
         tx='e'*32
         record=dict(schemaVersion=1,owner='one',policyGeneration=first['generation'],phase='prepared',transactionId=tx,sha=self.desired['authorizedSha'])
@@ -688,13 +676,14 @@ class OwnerLifecycleTest(unittest.TestCase):
 
     def test_acl_custody_fails_closed(self):
         import errno
+        self.seed_historical_acquisition()
         before=self.policy.read_bytes()
         with patch.object(cas.os,'getxattr',return_value=b'extended ACL'):
             with self.assertRaisesRegex(RuntimeError,'EXTENDED_ACL'):
-                self.transition('acquire',desired=self.desired)
+                self.transition('release',now=131)
         with patch.object(cas.os,'getxattr',side_effect=OSError(errno.EACCES,'unverified')):
             with self.assertRaisesRegex(RuntimeError,'ACL_UNVERIFIED'):
-                self.transition('acquire',desired=self.desired)
+                self.transition('release',now=131)
         self.assertEqual(self.policy.read_bytes(),before)
 
 if __name__ == "__main__":
