@@ -54,3 +54,30 @@ interruption, cross-process lock, seal, source identity, dynamic browser baselin
 and authenticated transport contracts. The fixtures do not touch systemd or actual
 production paths. Root mode additionally exercises root-owned seal verification;
 unprivileged mode proves that unsealed artifacts are refused.
+
+
+## M9: canonical systemd installer source qualification
+
+The existing installer is `provision/install-systemd.sh`. Its five unit
+templates are sourced from this repository's `service/` directory, not
+from Console. Explicitly select a reviewed Console source checkout for
+environment examples via CONSOLE_MCP_SOURCE_ROOT. CONSOLE_MCP_ROOT
+selects the intended deployment path; CONSOLE_MCP_WORKSPACE_ROOT selects
+the workspace. From Infrastructure, use the following source-only checks
+with the intended absolute paths exported:
+
+    bash -n provision/install-systemd.sh
+    bash provision/install-systemd.sh --print-env
+    bash provision/install-systemd.sh --check
+    node qualification/ubuntu-worker-path-regression.mjs
+
+The regression uses scratch copies, tests that a missing canonical unit
+cannot fall back to a stale Console template, and rejects missing source
+selection. No privileged host commands or systemd state changes occur.
+This is not native installation acceptance. The historical install branch
+still contains legacy account/ACL provisioning; do not run it against
+the current host until that branch is reconciled with the single-owner
+and sealed release contracts. The source fix does not authorize a new
+installation or replace existing deployment admission. The Console-only
+CI no longer tests an embedded installer; this separate Infrastructure
+qualification is required for installer changes.

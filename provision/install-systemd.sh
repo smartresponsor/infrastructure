@@ -2,11 +2,18 @@
 set -euo pipefail
 
 # An inherited CDPATH can select a different checkout and pollute stdout.
-repository_root="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-unit_source="${repository_root}/ops/ubuntu/systemd/console-mcp.service"
-browser_unit_source="${repository_root}/ops/ubuntu/systemd/console-mcp-browser.service"
-watchdog_unit_source="${repository_root}/ops/ubuntu/systemd/console-mcp-watchdog.service"
-watchdog_timer_source="${repository_root}/ops/ubuntu/systemd/console-mcp-watchdog.timer"
+infrastructure_root="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The unit templates are Infrastructure-owned. Configuration remains in the
+# explicitly selected Console source tree, independent of the target runtime.
+if [[ -z "${CONSOLE_MCP_SOURCE_ROOT:-}" || "${CONSOLE_MCP_SOURCE_ROOT}" != /* ]]; then
+  echo 'Set CONSOLE_MCP_SOURCE_ROOT to the absolute reviewed Console source root.' >&2
+  exit 1
+fi
+repository_root="$(CDPATH= cd -- "${CONSOLE_MCP_SOURCE_ROOT}" && pwd -P)"
+unit_source="${infrastructure_root}/service/console-mcp.service"
+browser_unit_source="${infrastructure_root}/service/console-mcp-browser.service"
+watchdog_unit_source="${infrastructure_root}/service/console-mcp-watchdog.service"
+watchdog_timer_source="${infrastructure_root}/service/console-mcp-watchdog.timer"
 env_example="${repository_root}/ops/ubuntu/config/console-mcp.env.example"
 browser_env_example="${repository_root}/ops/ubuntu/config/console-mcp-browser.env.example"
 config_dir="/etc/console-mcp"
@@ -129,7 +136,7 @@ if ! "$check_only" && [[ -f "${config_dir}/browsing.env" ]]; then
   install_browsing=true
 fi
 if "$check_only" || "$install_browsing"; then
-  unit_sources+=("${repository_root}/ops/ubuntu/systemd/browser-mcp-worker.service")
+  unit_sources+=("${infrastructure_root}/service/browser-mcp-worker.service")
 fi
 for source in "${unit_sources[@]}"; do
   render_unit "${source}" "${staging_dir}/${source##*/}"
