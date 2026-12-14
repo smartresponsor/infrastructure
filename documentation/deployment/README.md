@@ -95,3 +95,17 @@ do not run install checks expecting a new service on an occupied port.
 The semantic unit's legacy checkout binding is not a qualified sealed
 release. Native installation remains held pending that review.
 No source qualification authorizes a browser action or deployment.
+
+
+## M9: final systemd source qualification
+
+The canonical unit templates and persistent repository-worker unit
+checks live under service/ and qualification/. Run the existing
+ubuntu-worker-path-regression.mjs with an explicit reviewed
+CONSOLE_MCP_SOURCE_ROOT; run node qualification/systemd-worker-unit-regression.mjs
+for the repository-write unit contract. The older disabled worker's
+transaction and rollback compatibility checks are in Deployment/regression.py.
+The core/watchdog shared state-bind assertions moved to the canonical
+renderer fixture; Console retains its actual runtime-maintenance tests.
+This is source qualification only, not authorization to enable the
+historical repository-write worker or modify any installed unit.
