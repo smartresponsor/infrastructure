@@ -24,17 +24,23 @@ def test_inspect(path):
     return cas._inspect_for_test(path, trusted_uid=os.geteuid())
 
 
-def test_replace_if_generation(*args, **kwargs):
-    kwargs["trusted_uid"] = os.geteuid()
-    return cas._replace_if_generation_for_test(*args, now=kwargs.get('now'), trusted_uid=kwargs['trusted_uid'])
+def historical_policy(owner='one',expiry=130):
+    return dict(schemaVersion=1,authorizedSha='a'*40,enabledOperations=['prepare'],
+                authorizationLease=dict(owner=owner,expiresAt=expiry),
+                ownerLifecycle=dict(schemaVersion=1,state='held',action='acquire',owner=owner,
+                    previousGeneration='d'*64,transitionId='a'*32,attestationSha256='c'*64))
+
+
+def release_fixture(path,lock,expected,owner='one',now=100):
+    old=json.loads(path.read_bytes())
+    return cas._replace_if_generation(path,lock,expected,owner,1,old,
+        now,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
 
 
 def _process_cas_contender(policy_path, lock_path, expected, owner, start, results):
     start.wait(10)
     try:
-        test_replace_if_generation(Path(policy_path), Path(lock_path), expected, owner, 120,
-                                  {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                                   "enabledOperations": ["prepare"]}, now=100)
+        release_fixture(Path(policy_path),Path(lock_path),expected)
         results.put("won")
     except cas.PolicyConflict:
         results.put("conflict")
@@ -50,9 +56,7 @@ def _process_pause_after_atomic_replace(policy_path, lock_path, expected, ready)
             threading.Event().wait(30)
         return original_fsync(fd)
     cas.os.fsync = pause_directory_fsync
-    test_replace_if_generation(Path(policy_path), Path(lock_path), expected, "crash-writer", 120,
-                              {"schemaVersion": 1, "authorizedSha": "c" * 40,
-                               "enabledOperations": ["prepare"]}, now=100)
+    release_fixture(Path(policy_path),Path(lock_path),expected)
 
 
 class PolicyCasTest(unittest.TestCase):
@@ -61,21 +65,21 @@ class PolicyCasTest(unittest.TestCase):
         self.assertNotEqual(cas.generation(b"{}"), cas.generation(b"{ }"))
 
     def test_rejects_invalid_inputs_before_io(self):
-        with self.assertRaisesRegex(ValueError, "OWNER_OR_LEASE"):
-            test_replace_if_generation(Path("/nonexistent"), Path("/nonexistent.lock"),
-                                      "0" * 64, "", 30, {"schemaVersion": 1})
-        with self.assertRaisesRegex(ValueError, "GENERATION_INVALID"):
-            test_replace_if_generation(Path("/nonexistent"), Path("/nonexistent.lock"),
-                                      "z" * 64, "release", 30, {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                                                        "enabledOperations": ["prepare"]})
+        for owner,generation,reason in (('', '0'*64,'OWNER_OR_LEASE'),('one','z'*64,'GENERATION_INVALID')):
+            with self.assertRaisesRegex(ValueError,reason):
+                cas._replace_if_generation(Path('/nonexistent'),Path('/nonexistent.lock'),generation,
+                    owner,1,historical_policy(),100,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
+        self.assertFalse(hasattr(cas,'_replace_if_generation_for_test'))
+        for action,reason in ((None,'MANAGED_LIFECYCLE_REQUIRED'),('renew','OWNER_RENEWAL_RETIRED')):
+            with self.assertRaisesRegex(cas.PolicyConflict,reason):
+                cas._replace_if_generation(Path('/nonexistent'),Path('/nonexistent.lock'),'0'*64,
+                    'one',1,historical_policy(),100,os.geteuid(),lifecycle=action)
 
     def test_rejects_nonfinite_and_boolean_lease_duration_before_io(self):
-        for duration in (True, False, float("nan"), float("inf"), float("-inf")):
-            with self.subTest(duration=duration):
-                with self.assertRaisesRegex(ValueError, "OWNER_OR_LEASE_INVALID"):
-                    test_replace_if_generation(Path("/nonexistent"), Path("/nonexistent.lock"),
-                                              "0" * 64, "release", duration,
-                                              {"schemaVersion": 1})
+        for duration in (True,False,float('nan'),float('inf'),float('-inf')):
+            with self.subTest(duration=duration),self.assertRaisesRegex(ValueError,'OWNER_OR_LEASE_INVALID'):
+                cas._replace_if_generation(Path('/nonexistent'),Path('/nonexistent.lock'),'0'*64,
+                    'one',duration,historical_policy(),100,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
 
     def test_nonfinite_stored_lease_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -86,31 +90,25 @@ class PolicyCasTest(unittest.TestCase):
                 "authorizationLease": {"owner": "other", "expiresAt": float("nan")}}))
             os.chmod(policy, 0o600)
             with self.assertRaisesRegex(ValueError, "LEASE_INVALID"):
-                test_replace_if_generation(policy, base / "broker.lock",
-                                          cas.generation(policy.read_bytes()), "release", 30,
-                                          {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                                           "enabledOperations": ["prepare"]}, now=0)
+                cas._replace_if_generation(policy,base/'broker.lock',cas.generation(policy.read_bytes()),
+                    'one',1,historical_policy(),100,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
 
-    def test_cas_conflict_and_owner_lease(self):
+    def test_cas_conflict_and_owner_release(self):
         with tempfile.TemporaryDirectory() as temp:
-            base = Path(temp)
-            os.chmod(base, 0o700)
-            policy = base / "broker-policy.json"
-            lock = base / "broker.lock"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40, "enabledOperations": ["prepare"]}))
-            os.chmod(policy, 0o600)
-            initial = test_inspect(policy)["generation"]
-            desired = {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                       "enabledOperations": ["prepare"]}
-            result = test_replace_if_generation(policy, lock, initial, "net282", 120, desired, now=1000)
-            self.assertNotEqual(result["generation"], initial)
-            with self.assertRaisesRegex(cas.PolicyConflict, "GENERATION_CONFLICT"):
-                test_replace_if_generation(policy, lock, initial, "net282", 120, desired, now=1001)
-            with self.assertRaisesRegex(cas.PolicyConflict, "LEASE_HELD"):
-                test_replace_if_generation(policy, lock, result["generation"], "m5", 120, desired, now=1001)
-            renewed = test_replace_if_generation(policy, lock, result["generation"], "m5", 120, desired, now=1121)
-            self.assertEqual(renewed["owner"], "m5")
-            self.assertEqual(policy.stat().st_mode & 0o777, 0o600)
+            policy=Path(temp)/'policy';lock=Path(temp)/'lock'
+            policy.write_text(json.dumps(historical_policy()));policy.chmod(0o600)
+            initial=test_inspect(policy)['generation']
+            with self.assertRaisesRegex(cas.PolicyConflict,'LEASE_HELD'):
+                release_fixture(policy,lock,initial,'foreign')
+            result=release_fixture(policy,lock,initial)
+            self.assertNotEqual(result['generation'],initial)
+            self.assertIsNone(result['expiresAt'])
+            with self.assertRaisesRegex(cas.PolicyConflict,'GENERATION_CONFLICT'):
+                release_fixture(policy,lock,initial)
+            with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_MISMATCH'):
+                release_fixture(policy,lock,result['generation'])
+            self.assertNotIn('authorizationLease',test_inspect(policy)['policy'])
+            self.assertEqual(policy.stat().st_mode & 0o777,0o600)
 
     def test_boolean_lease_expiry_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -123,19 +121,15 @@ class PolicyCasTest(unittest.TestCase):
             }))
             os.chmod(policy, 0o600)
             with self.assertRaisesRegex(RuntimeError, "LEASE_INVALID"):
-                test_replace_if_generation(
-                    policy, base / "broker.lock",
-                    test_inspect(policy)["generation"], "release", 30,
-                    {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                     "enabledOperations": ["prepare"]}, now=0)
+                cas._replace_if_generation(policy,base/'broker.lock',cas.generation(policy.read_bytes()),
+                    'one',1,historical_policy(),100,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
 
     def test_concurrent_writers_only_one_generation_wins(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             os.chmod(base, 0o700)
             policy = base / "broker-policy.json"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40,
-                                          "enabledOperations": ["prepare"]}))
+            policy.write_text(json.dumps(historical_policy()))
             os.chmod(policy, 0o600)
             initial = test_inspect(policy)["generation"]
             barrier = threading.Barrier(3)
@@ -145,9 +139,7 @@ class PolicyCasTest(unittest.TestCase):
             def contender(owner):
                 barrier.wait()
                 try:
-                    test_replace_if_generation(policy, base / "broker.lock", initial, owner, 120,
-                        {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                         "enabledOperations": ["prepare"]}, now=100)
+                    release_fixture(policy,base/'broker.lock',initial)
                     outcome = "won"
                 except cas.PolicyConflict:
                     outcome = "conflict"
@@ -163,7 +155,7 @@ class PolicyCasTest(unittest.TestCase):
                 thread.join(timeout=5)
                 self.assertFalse(thread.is_alive())
             self.assertCountEqual(results, ["won", "conflict"])
-            self.assertEqual(test_inspect(policy)["policy"]["authorizedSha"], "b" * 40)
+            self.assertEqual(test_inspect(policy)["policy"]["enabledOperations"], [])
 
     def test_symlink_lock_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -175,9 +167,9 @@ class PolicyCasTest(unittest.TestCase):
             lock = base / "broker.lock"
             lock.symlink_to(policy)
             with self.assertRaises(OSError):
-                test_replace_if_generation(policy, lock, test_inspect(policy)["generation"],
-                                          "release", 30, {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                                                          "enabledOperations": ["prepare"]})
+                cas._replace_if_generation(policy,lock,test_inspect(policy)['generation'],'one',1,
+                    historical_policy(),100,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
+
 
 
     def test_root_owned_sticky_tmp_ancestor_is_accepted(self):
@@ -219,8 +211,7 @@ class PolicyCasTest(unittest.TestCase):
             os.chmod(base, 0o700)
             policy = base / "broker-policy.json"
             lock = base / "broker.lock"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40,
-                                          "enabledOperations": ["prepare"]}))
+            policy.write_text(json.dumps(historical_policy()))
             os.chmod(policy, 0o600)
             expected = test_inspect(policy)["generation"]
             context = multiprocessing.get_context("fork")
@@ -238,7 +229,7 @@ class PolicyCasTest(unittest.TestCase):
                 self.assertFalse(process.is_alive())
                 self.assertEqual(process.exitcode, 0)
             self.assertCountEqual(outcomes, ["won", "conflict"])
-            self.assertEqual(test_inspect(policy)["policy"]["authorizedSha"], "b" * 40)
+            self.assertEqual(test_inspect(policy)["policy"]["enabledOperations"], [])
 
     def test_process_kill_after_atomic_replace_leaves_complete_new_generation(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -246,8 +237,7 @@ class PolicyCasTest(unittest.TestCase):
             os.chmod(base, 0o700)
             policy = base / "broker-policy.json"
             lock = base / "broker.lock"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40,
-                                          "enabledOperations": ["prepare"]}))
+            policy.write_text(json.dumps(historical_policy()))
             os.chmod(policy, 0o600)
             expected = test_inspect(policy)["generation"]
             context = multiprocessing.get_context("fork")
@@ -261,7 +251,8 @@ class PolicyCasTest(unittest.TestCase):
             self.assertFalse(process.is_alive())
             self.assertEqual(process.exitcode, -signal.SIGKILL)
             snapshot = test_inspect(policy)
-            self.assertEqual(snapshot["policy"]["authorizedSha"], "c" * 40)
+            self.assertEqual(snapshot["policy"]["enabledOperations"], [])
+            self.assertNotIn("authorizationLease",snapshot["policy"])
             self.assertNotEqual(snapshot["generation"], expected)
             self.assertEqual(policy.stat().st_mode & 0o777, 0o600)
 
@@ -272,15 +263,12 @@ class PolicyCasTest(unittest.TestCase):
             os.chmod(base, 0o700)
             policy = base / "broker-policy.json"
             lock = base / "broker.lock"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40,
-                                          "enabledOperations": ["prepare"]}))
+            policy.write_text(json.dumps(historical_policy()))
             os.chmod(policy, 0o600)
             os.link(policy, lock)
             with self.assertRaisesRegex(RuntimeError, "LOCK_ALIASED"):
-                test_replace_if_generation(
-                    policy, lock, cas.generation(policy.read_bytes()), "release", 30,
-                    {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                     "enabledOperations": ["prepare"]}, now=100)
+                release_fixture(policy,lock,cas.generation(policy.read_bytes()))
+
 
 
     def test_production_default_rejects_non_root_owned_ancestors(self):
@@ -295,8 +283,7 @@ class PolicyCasTest(unittest.TestCase):
                 policy = foreign / "broker-policy.json"
             else:
                 policy = base / "broker-policy.json"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40,
-                                          "enabledOperations": ["prepare"]}))
+            policy.write_text(json.dumps(historical_policy()))
             os.chmod(policy, 0o600)
             with self.assertRaisesRegex(RuntimeError, "UNTRUSTED_DIRECTORY"):
                 cas.inspect(policy)
@@ -311,8 +298,7 @@ class PolicyCasTest(unittest.TestCase):
             attacker.mkdir(mode=0o700)
             policy = parent / "broker-policy.json"
             lock = parent / "broker.lock"
-            policy.write_text(json.dumps({"schemaVersion": 1, "authorizedSha": "a" * 40,
-                                          "enabledOperations": ["prepare"]}))
+            policy.write_text(json.dumps(historical_policy()))
             os.chmod(policy, 0o600)
             expected = test_inspect(policy)["generation"]
             original_write = cas._write_atomic_at
@@ -329,14 +315,12 @@ class PolicyCasTest(unittest.TestCase):
                     moved.rename(parent)
 
             with patch.object(cas, "_write_atomic_at", side_effect=swap_parent_then_write):
-                result = test_replace_if_generation(
-                    policy, lock, expected, "dirfd-test", 60,
-                    {"schemaVersion": 1, "authorizedSha": "b" * 40,
-                     "enabledOperations": ["prepare"]}, now=100)
+                result=release_fixture(policy,lock,expected)
+
 
             self.assertTrue(swapped)
             self.assertEqual(test_inspect(policy)["generation"], result["generation"])
-            self.assertEqual(test_inspect(policy)["policy"]["authorizedSha"], "b" * 40)
+            self.assertEqual(test_inspect(policy)["policy"]["enabledOperations"], [])
             self.assertFalse((attacker / "broker-policy.json").exists())
             self.assertEqual(list(attacker.iterdir()), [])
 
@@ -347,7 +331,8 @@ class PolicyCasTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"DUPLICATE_KEY"):test_inspect(p)
             for now in (True,float("nan"),float("inf")):
                 with self.assertRaisesRegex(ValueError,"CLOCK_INVALID"):
-                    test_replace_if_generation(p,p.with_name("lock"),cas.generation(p.read_bytes()),"x",30,{"schemaVersion":1,"authorizedSha":"b"*40,"enabledOperations":["prepare"]},now=now)
+                    cas._replace_if_generation(p,p.with_name('lock'),cas.generation(p.read_bytes()),'one',1,
+                        historical_policy(),now,os.geteuid(),binding_check=lambda:'c'*64,lifecycle='release')
 
     def test_fifo_and_oversize_policy_denied(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -358,7 +343,7 @@ class PolicyCasTest(unittest.TestCase):
 
     def test_clock_sampled_under_lock(self):
         with tempfile.TemporaryDirectory() as temp:
-            p=Path(temp)/"policy";p.write_text('{"schemaVersion":1,"authorizationLease":{"owner":"other","expiresAt":100}}');p.chmod(0o600)
+            p=Path(temp)/"policy";p.write_text(json.dumps(historical_policy()));p.chmod(0o600)
             order=[]
             real=cas.fcntl.flock
             def lock(fd,mode):
@@ -366,8 +351,8 @@ class PolicyCasTest(unittest.TestCase):
             def clock():
                 self.assertEqual(order,["lock"]);return 101
             with patch.object(cas.fcntl,"flock",side_effect=lock),patch.object(cas.time,"time",side_effect=clock):
-                result=test_replace_if_generation(p,p.with_name("lock"),cas.generation(p.read_bytes()),"new",30,{"schemaVersion":1,"authorizedSha":"b"*40,"enabledOperations":["prepare"]})
-            self.assertEqual(result["expiresAt"],131)
+                result=release_fixture(p,p.with_name('lock'),cas.generation(p.read_bytes()),now=None)
+            self.assertIsNone(result["expiresAt"])
 
 def historical_prepare_policy(desired, previous):
     return dict(desired, authorizationLease={'owner':'one','expiresAt':130},
@@ -470,7 +455,7 @@ class OwnerLifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(cas.PolicyConflict,'GENERATION_CONFLICT'):
             self.transition('release',expected='f'*64,now=106)
         with self.assertRaisesRegex(cas.PolicyConflict,'MANAGED_LIFECYCLE_REQUIRED'):
-            test_replace_if_generation(self.policy,self.lock,first['generation'],'one',30,self.desired,now=106)
+            cas._replace_if_generation(self.policy,self.lock,first['generation'],'one',30,self.desired,106,os.geteuid())
     def test_historical_renew_marker_still_releasable(self):
         self.seed_historical_acquisition()
         old=self.snapshot()['policy']
@@ -485,7 +470,7 @@ class OwnerLifecycleTest(unittest.TestCase):
             self.transition('acquire',desired=self.desired)
         self.policy.write_text(json.dumps(self.initial))
         with self.assertRaisesRegex(cas.PolicyConflict,'MANAGED_LIFECYCLE_REQUIRED'):
-            test_replace_if_generation(self.policy,self.lock,self.snapshot()['generation'],'one',30,dict(self.desired,ownerLifecycle={}),now=100)
+            cas._replace_if_generation(self.policy,self.lock,self.snapshot()['generation'],'one',30,dict(self.desired,ownerLifecycle={}),100,os.geteuid())
         self.seed_historical_acquisition()
         with self.assertRaisesRegex(RuntimeError,'ATTESTATION_REQUIRED'):
             self.transition('release',now=131,attest=None)
