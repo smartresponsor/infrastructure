@@ -33,3 +33,13 @@ This does not establish live installation or native browser acceptance.
 The already working emergency /opt/console-mcp-deploy/visible-worker wrapper
 may remain until an explicitly authorized paired release rollout; remove
 that unused artifact only after verifying no runtime refers to it.
+
+
+M9: Both graphical-session units are now sourced from the same protected
+Infrastructure package at service/user/. The installer checks their root
+custody before publishing, with no fallback to Console copies. The former
+flat desktop-agent duplicate is removed. Their contents are unchanged:
+the user monitor and desktop agent still reference the legacy engineering
+checkout. Migrating those entrypoints to a sealed Console release requires
+separate desktop session compatibility and native acceptance. This source
+migration alone does not authorize running the installer.

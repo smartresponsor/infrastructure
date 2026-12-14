@@ -32,6 +32,26 @@ class ReleaseProvision(unittest.TestCase):
         self.assertLess(source.index('[[ $check == VISIBLE_WORKER_RELEASE_PAIR_PASS ]]'),
                         source.index('mv -T -- "$binding_tmp"'))
 
+    def test_canonical_user_unit_sources(self):
+        source=INSTALLER.read_text()
+        self.assertNotIn('ops/ubuntu/systemd/user',source)
+        for variable, name in (('edge_unit','console-mcp-visible-edge.service'),
+                               ('agent_unit','console-mcp-desktop-agent.service')):
+            self.assertIn(f'{variable}="$package/service/user/{name}"',source)
+            self.assertIn(f'"${variable}"',source)
+            unit=ROOT/'service/user'/name
+            self.assertTrue(unit.is_file())
+            self.assertFalse((ROOT/'service'/name).exists())
+            self.assertIn('PartOf=graphical-session.target',unit.read_text())
+        # Both units must pass the existing root custody check before install.
+        check=source.split("<<'CHECK'\n",1)[1].split('\nCHECK\n',1)[0]
+        tree=ast.parse(check)
+        loop=next(n for n in tree.body if isinstance(n,ast.For))
+        self.assertIn('edge_unit',ast.unparse(loop.iter))
+        self.assertIn('agent_unit',ast.unparse(loop.iter))
+        self.assertEqual(ast.unparse(loop.body[0]),'protected(member)')
+        self.assertIn('install -o alex -g alex -m 0644 "$edge_unit" "$agent_unit"',source)
+
     def test_unit_isolated(self):
         source=UNIT.read_text()
         self.assertIn('ExecStart=/usr/bin/python3 -I -B ${BROWSER_MCP_VISIBLE_WRAPPER}',source)
