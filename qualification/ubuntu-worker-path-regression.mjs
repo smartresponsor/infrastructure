@@ -75,6 +75,7 @@ try {
     spawnSync('python3', ['-c', renderer, source, target, deployment, strictWorkspace, 'false'], { encoding: 'utf8' });
   for (const name of ['console-mcp.service', 'console-mcp-watchdog.service']) {
     const source = fileURLToPath(new URL(`../service/${name}`, import.meta.url));
+    assert.match(readFileSync(source, 'utf8'), /BindPaths=\/var\/lib\/console-mcp\/run:@@UNIT_DEPLOYMENT_PATH@@\/var\/run/);
     const output = join(fixture, name);
     const result = renderStrictUnit(source, output);
     assert.equal(result.status, 0, result.stderr);
