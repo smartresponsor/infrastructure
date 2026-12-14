@@ -3,7 +3,7 @@
 set -euo pipefail
 
 unit_name="console-mcp-grants-browser.service"
-unit_source="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/systemd/${unit_name}"
+unit_source="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/service/${unit_name}"
 unit_target="/etc/systemd/system/${unit_name}"
 service_user="console-mcp-grants"
 state_dir="/var/lib/console-mcp-grants-browser"
