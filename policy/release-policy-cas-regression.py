@@ -496,11 +496,10 @@ class OwnerLifecycleTest(unittest.TestCase):
                 with self.assertRaises(BlockingIOError):cas.fcntl.flock(lock,cas.fcntl.LOCK_EX|cas.fcntl.LOCK_NB)
             return 'c'*64
         old=self.snapshot();before=self.policy.read_bytes()
-        with patch.object(cas.time,'time',side_effect=[120,131]):
-            with self.assertRaisesRegex(cas.PolicyConflict,'LEASE_EXPIRED'):
+        with patch.object(cas.time,'time',side_effect=[131,130]):
+            with self.assertRaisesRegex(RuntimeError,'CLOCK_INVALID'):
                 cas._replace_if_generation(self.policy,self.lock,old['generation'],'one',60,
-                    dict(old['policy'],enabledOperations=['validate'],authorizedTransactionId='e'*32),
-                    None,os.geteuid(),binding_check=attest,lifecycle='advance_validate')
+                    old['policy'],None,os.geteuid(),binding_check=attest,lifecycle='release')
         self.assertEqual(self.policy.read_bytes(),before)
 
     def test_handoff_keeps_both_locks_through_publication(self):
@@ -594,38 +593,23 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.transition('release',now=131)
         denied()
 
-    def test_managed_validate_transition(self):
+    def test_managed_validation_issuance_retired(self):
+        self.assertFalse(hasattr(cas,'_advance_owner_validate'))
+        self.assertFalse(hasattr(cas,'_recover_owner_validate'))
         first=self.seed_historical_acquisition()
-        controller=self.base/'controller.lock';controller.touch(mode=0o600);controller.chmod(0o644)
-        tx='e'*32
-        record=dict(schemaVersion=1,owner='one',policyGeneration=first['generation'],phase='prepared',transactionId=tx,sha=self.desired['authorizedSha'])
-        pin=cas.generation(json.dumps(record,sort_keys=True,separators=(',',':')).encode())
-        def witness(generation,owner,transaction):
-            self.assertEqual((generation,owner,transaction),(first['generation'],'one',tx))
-            for path in (self.lock,controller):
-                with path.open('rb') as lock:
-                    with self.assertRaises(BlockingIOError):cas.fcntl.flock(lock,cas.fcntl.LOCK_EX|cas.fcntl.LOCK_NB)
-            return record
-        def advance(expected_pin=pin,now=110,owner='one'):
-            return cas._advance_owner_validate(self.policy,self.lock,controller,first['generation'],owner,tx,expected_pin,
-                witness,trusted_uid=os.geteuid(),now=now)
         before=self.policy.read_bytes()
-        with self.assertRaisesRegex(cas.PolicyConflict,'VALIDATE_WITNESS_DRIFT'):advance('f'*64)
-        with self.assertRaisesRegex(cas.PolicyConflict,'LEASE_EXPIRED'):advance(now=131)
-        self.assertEqual(self.policy.read_bytes(),before)
-        receipt=advance()
-        self.assertEqual(receipt['expiresAt'],first['expiresAt'])
-        updated=self.snapshot()['policy']
-        self.assertEqual(updated['enabledOperations'],['validate'])
-        self.assertEqual(updated['authorizedTransactionId'],tx)
-        self.assertEqual(updated['authorizedSha'],self.desired['authorizedSha'])
-        self.assertEqual(updated['ownerLifecycle']['action'],'advance_validate')
-        with self.assertRaisesRegex(cas.PolicyConflict,'GENERATION_CONFLICT'):advance()
-        before=self.policy.read_bytes()
-        with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_RENEWAL_RETIRED'):
-            self.transition('renew',now=115,seconds=60)
-        self.assertEqual(self.policy.read_bytes(),before)
-        self.assertEqual(self.snapshot()['policy']['authorizedTransactionId'],tx)
+        old=self.snapshot()['policy']
+        def witness():
+            self.fail('retired issuance must not collect a witness')
+        for action in ('advance_validate','recover_validate'):
+            for now in (110,131):
+                with self.subTest(action=action,now=now):
+                    with self.assertRaisesRegex(cas.PolicyConflict,'OWNER_PHASE_ISSUANCE_RETIRED'):
+                        cas._replace_if_generation(self.policy,self.lock,first['generation'],'one',60,
+                            dict(old,enabledOperations=['validate'],authorizedTransactionId='e'*32),
+                            now,os.geteuid(),binding_check=witness,lifecycle=action)
+                    self.assertEqual(self.policy.read_bytes(),before)
+                    self.assertFalse(self.lock.exists())
 
     def test_controller_lock_role_specific_custody(self):
         controller=self.base/'controller.lock';controller.touch(mode=0o600)
