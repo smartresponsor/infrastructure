@@ -81,3 +81,17 @@ and sealed release contracts. The source fix does not authorize a new
 installation or replace existing deployment admission. The Console-only
 CI no longer tests an embedded installer; this separate Infrastructure
 qualification is required for installer changes.
+
+
+## M9: Grants installer qualification
+
+Both existing Grants installers use canonical Infrastructure/service
+units. The semantic installer requires explicit CONSOLE_MCP_SOURCE_ROOT
+for --check/--install; --status does not depend on a source checkout.
+Run python3 -I -B qualification/grants-installer-source-regression.py
+for offline qualification. The administrative
+qualification/grants-service-preflight.ps1 is a separate host preflight;
+do not run install checks expecting a new service on an occupied port.
+The semantic unit's legacy checkout binding is not a qualified sealed
+release. Native installation remains held pending that review.
+No source qualification authorizes a browser action or deployment.

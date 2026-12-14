@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-base="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+infrastructure_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 unit="console-mcp-grants-web-worker.service"
-source_unit="$base/ops/ubuntu/systemd/$unit"
+# A single canonical Browser MCP consumer checkout.
+[[ $# -le 1 ]] || { echo "Usage: $0 --check|--install|--status" >&2; exit 2; }
+source_unit="$infrastructure_root/service/$unit"
+worker_entry=/home/alex/smartresponse/mcp/browser-mcp/playwright-worker/src/worker.js
 dest_unit="/etc/systemd/system/$unit"
 browser_unit="console-mcp-grants-browser.service"
 cdp_instance() {
@@ -16,13 +19,25 @@ check() {
   test -r "$source_unit" || { echo "Missing dedicated unit" >&2; return 1; }
   test -r /etc/console-mcp/browsing.env || { echo "Missing token-bearing browsing.env" >&2; return 1; }
   test -r "$base/dist/service/grants-browser-session.js" || { echo "Compile Console MCP grants module using npm run build before installation" >&2; return 1; }
-  test -r /home/alex/smartresponse/mcp/browser-mcp/playwright-worker/src/worker.js || return 1
-  node --check /home/alex/smartresponse/mcp/browser-mcp/playwright-worker/src/worker.js
+  local -a worker_starts
+  mapfile -t worker_starts < <(grep '^ExecStart=' "$source_unit")
+  [[ "${#worker_starts[@]}" -eq 1 && "${worker_starts[0]}" == *" /usr/bin/node $worker_entry" ]] || { echo "Worker entrypoint differs from canonical unit" >&2; return 1; }
+  test -r "$worker_entry" || return 1
+  node --check "$worker_entry"
   systemd-analyze verify "$source_unit" >/dev/null
   [[ "$(systemctl show "$browser_unit" --property=ActiveState --value)" == "active" ]] || { echo "Grants Edge not active" >&2; return 1; }
   for p in 9223 9224 9230; do cdp_instance "$p" >/dev/null; done
   node --experimental-strip-types "$base/tool/grants-routing-preflight.mjs" >/dev/null || { echo "Grants proof failed in actual host context" >&2; return 1; }
 }
+case "${1:-}" in
+  --check|--install)
+    if [[ -z "${CONSOLE_MCP_SOURCE_ROOT:-}" || "${CONSOLE_MCP_SOURCE_ROOT}" != /* ]]; then
+      echo 'Set CONSOLE_MCP_SOURCE_ROOT to the absolute reviewed Console source root.' >&2
+      exit 1
+    fi
+    base="$(CDPATH= cd -- "$CONSOLE_MCP_SOURCE_ROOT" && pwd -P)"
+    ;;
+esac
 case "${1:-}" in
   --status) status; exit 0 ;;
   --check)
