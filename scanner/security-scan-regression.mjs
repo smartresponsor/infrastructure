@@ -49,4 +49,3 @@ test('security scanner refuses false-green history receipts', {skip:process.plat
     console.log('SECURITY_SCAN_STRUCTURED_EVIDENCE_PASS');
   } finally {rmSync(root,{recursive:true,force:true});}
 });
-
