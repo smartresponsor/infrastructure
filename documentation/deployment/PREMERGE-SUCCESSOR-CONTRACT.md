@@ -1,8 +1,8 @@
 # Premerge successor admission — design, not authorization
 
-Status: proposed source contract for MCPEX M9. No installed implementation,
-policy migration, lease issuance, privileged execution or deployment is
-approved by this document.
+Status: source design and nonexecuting input/inventory validator for
+MCPEX M9. No installed implementation, policy migration, lease issuance,
+privileged execution or deployment is approved by this document.
 
 ## Existing boundary
 
@@ -35,8 +35,8 @@ record (not candidate-controlled metadata):
 - Installed provisioner, admission and launcher identities and protected
   assembler identity, including exact bytes and SHA-256. Installed operator
   trust comes from the independent approval, never candidate execution.
-- A complete, fixed destination mapping for the 39 operators and eight
-  additional sources. Each member binds owner repository, commit, source
+- A complete, fixed destination mapping for the 39 operators, eight
+  additional sources and two separately classified scanner runtime assets. Each member binds owner repository, commit, source
   path, Git blob ID, file mode and SHA-256. No implicit paths or fallback.
 - Exact original signed source inventory, lockfile, offline cache,
   toolchain identities, bounded build contract and output inventory.
@@ -85,3 +85,61 @@ activation follows from this design.
 Until reviewed implementation and native qualification, retain the
 three Console premerge operator copies and any other signed-artifact
 consumers not proven independent. Continue unrelated source deduplication.
+
+
+## Implemented input consistency boundary (v4)
+
+`admission/premerge-successor-contract.py` defines a strict input schema
+and a pure inventory calculation. It is not imported by the installed
+v1-v3 dispatcher and does not read/write files, run Git, launch a process,
+issue a receipt or grant execution authority.
+
+The raw input JSON must have schemaVersion 4, kind
+premerge-successor-input, runId (32 lowercase hex), integer expiresAt
+(within the next 24 hours), sources, operators, members, lockfileSha256,
+cacheManifestSha256, toolchainSha256, buildContractSha256 and
+activationEligible=false. The independent expected run identity and
+approved SHA-256 of the raw input bytes are mandatory arguments.
+Duplicate keys, extra/missing fields, nonfinite numbers and type drift
+are denied. An input cannot approve itself.
+
+The separate observed argument is a future protected verifier's output,
+not another candidate-provided record. Each of the three source identities
+binds commit, tree, signed bundle digest, signer fingerprint and a
+canonical source inventory digest. Each inventory maps regular relative
+file paths to Git blob ID, mode and SHA-256. Observations must match the
+exact approved identities, four operator pins and complete 39+8+2
+mapping. Obtain the 39 operators and eight additional source mappings
+from the reviewed canonical assembler, not from the candidate. The two
+scanner runtime asset destinations are fixed independently, outside the
+flat install set. Installed premerge and assembler pins must match the
+corresponding external inventory entries.
+
+The calculation preserves the original Console inventory digest and
+every original file; mapped retained members must match byte hash,
+Git blob and mode, and missing members must match the approved external
+inventory. Reject file/directory collisions and preexisting provenance,
+release manifest or dist output. The result adds a deterministic
+provenance member and a separate derived inventory digest. All outputs
+explicitly deny execution, activation and receipt issuance.
+
+Remaining implementation gates: protected independent approval issuer
+and signer verification; exact source parser and complete inventory
+observations, including authoritative mapping selection and scanner
+policy pin compatibility; protected identity for this validator itself;
+versioned lock/nonce consumption; controlled derived snapshot
+materialization; existing offline build/cleanup and separate versioned
+receipt verification at all consumers. The pure function accepts test
+observations and cannot prove their custody, signatures, freshness or
+one-time use on its own. No caller may treat a matching record and
+self-computed observation as authorization.
+
+Run `python3 -I -B qualification/premerge-successor-contract-regression.py`
+for the nonexecuting contract fixtures and the existing
+`qualification/premerge-source-boundary-regression.py` for v3 parity.
+The exact Git fixture for this pass selected Console be8847f5,
+Infrastructure 0ffe342e and Deployment 98d34b7e: 1145 original Console
+members, 49 mapped members (48 retained, one supplied), 1147 derived
+members including provenance. Bundle, signer, approval, installed custody,
+cache and toolchain witnesses in that fixture were synthetic; actual
+signed-bundle verification and native acceptance remain pending.
