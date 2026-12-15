@@ -61,7 +61,11 @@ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
 fi
 set -euo pipefail
 
-repository_root="${CONSOLE_MCP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+if [[ -z "${CONSOLE_MCP_ROOT:-}" || "${CONSOLE_MCP_ROOT}" != /* || ! -d "${CONSOLE_MCP_ROOT}" ]]; then
+  printf 'Set CONSOLE_MCP_ROOT to the absolute selected runtime root.\n' >&2
+  exit 1
+fi
+repository_root="$(CDPATH= cd -- "$CONSOLE_MCP_ROOT" && pwd -P)"
 failures=0
 
 check() {
