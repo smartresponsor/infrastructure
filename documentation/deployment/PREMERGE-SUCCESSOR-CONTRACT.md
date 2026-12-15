@@ -143,3 +143,25 @@ members, 49 mapped members (48 retained, one supplied), 1147 derived
 members including provenance. Bundle, signer, approval, installed custody,
 cache and toolchain witnesses in that fixture were synthetic; actual
 signed-bundle verification and native acceptance remain pending.
+
+## Signed observation primitives
+
+The separate nonroot premerge-successor-observations.py module reuses the
+historical parser's protected digest and signed Git bundle verification.
+It checks the exact commit, tree, signer, bundle digest, Git blob identity,
+mode and inventory digest. Console uses the historical selected paths;
+external repositories use complete tracked regular-file inventories.
+Detached approval verification uses SSH namespace
+console-mcp-premerge-successor-v4 and principal premerge-successor-approval,
+with a separately supplied allowed-signers digest and raw approval digest.
+These names are a proposed v4 contract, not installed trust configuration.
+
+Run python3 -I -B qualification/premerge-successor-observations-regression.py.
+Fixtures use real ephemeral SSH keys, signed commits, bundles and detached
+approval signatures; only protected path custody is substituted in the
+fixture. No production trust roots or approval are created. The module
+does not establish namespaces, verify its own installation, enforce key
+separation, consume nonces or authorize execution. Future protected caller
+must bind distinct approval/source trust roots, exact code identities,
+three source observations, authoritative assembler mapping and scanner
+policy compatibility. Historical launcher and v3 dispatcher remain unchanged.
