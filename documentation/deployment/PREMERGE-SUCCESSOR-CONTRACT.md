@@ -165,3 +165,36 @@ separation, consume nonces or authorize execution. Future protected caller
 must bind distinct approval/source trust roots, exact code identities,
 three source observations, authoritative assembler mapping and scanner
 policy compatibility. Historical launcher and v3 dispatcher remain unchanged.
+
+## Canonical observation composition (source qualification)
+
+The nonroot premerge-successor-composition.py module combines three
+previously verified source identities and inventories, independent installed
+operator/build pins, and the existing strict input validator. It derives the
+39+8 mapping via the canonical assembler, not the approval record, adding
+the two separately bound Infrastructure runtime scanner assets. The assembler
+must be an independently SHA256-pinned protected file; its exact loaded bytes
+must agree with the approved operator observation and Deployment inventory.
+Candidate assembler bytes are never imported. The existing historical
+protected-file digest is required before and after loading. The two fixed
+scanner check IDs must preserve exact command, arguments, selected workspace
+mode, 10/30 minute limits and canonical asset SHA256 pins (fleet binds both).
+
+Run python3 -I -B qualification/premerge-successor-composition-regression.py
+for the eight source-composition regression cases. The exact local Git
+qualification selected Console be8847f5 (1145 files), Infrastructure
+5382df06 (124) and Deployment 6e2ce313 (93), producing 1147 derived
+members, 48 retained and one supplied; repeated inventory digest equal.
+The actual protected-file check denied the private fixture assembler;
+only then was fixture custody substituted to exercise real assembler code
+and Git objects. Source signer/bundle identities, approval, installed
+operator and build witnesses in this exact-source run were synthetic.
+The earlier real ephemeral signature fixtures are separate.
+
+This source-only stage does not establish trusted caller/code identity,
+independent approval/source key separation, imported-repository immutability
+or actual signature-to-composition custody. No installed dispatch, nonce,
+materialization, sandbox execution, receipt issuance or activation.
+Keep the v3 dispatcher and transitional Console scanner copies unchanged
+until independently qualified producer/consumer admission, including native
+Windows packaging, is complete.
