@@ -25,20 +25,29 @@ reviewed consumer workflow. Fixtures do not scan real repository content.
 ## Transitional consumers
 
 Console still has local single/fleet scanner copies selected by npm and
-allowed-check policy, and a range scanner invoked by its reusable workflow.
-Keep those consumers and their tests until independently qualified source
-selection exists. The stronger canonical fleet contract is not yet the
-Console allowed-check implementation.
+allowed-check policy. Keep these consumers and tests until independently
+qualified source selection exists. The stronger canonical fleet contract
+is not yet the Console allowed-check implementation.
 
-Browser MCP and Looping reference the Console reusable workflow, but
-their inspected master trees do not contain tool/security-scan-range.sh.
-A reusable workflow checks out the calling repository by default. Those
-paths therefore require correction and actual CI acceptance; this is not
-evidence of successful fleet CI. Do not introduce a broad PAT, remove a
-required check, or change check names to work around private-repository
-access. Keep read-only permissions, exact range, scanner versions and
-checkout credentials disabled. Review a pinned Infrastructure action or
-equivalent trusted workflow source with explicit caller access first.
+The public Console reusable workflow publishes the exact bytes of
+scanner/security-scan-range.sh in one YAML anchor, used by both jobs.
+Infrastructure is private; Browser MCP, Looping and Console are public.
+This publication avoids additional checkout, tokens or repository access.
+Only the already-public range script bytes are published, not private
+Infrastructure content. The original caller-local range dependency is
+removed. No caller workflow references, job names, permissions, versions,
+range input expressions or checkout settings change.
+
+To update the publication, review the canonical script first, then update
+the anchored block after its fixed set -- "$SCAN_MODE" prefix and the
+SHA-256 comment in the existing public workflow. Review the exact diff.
+The canonical range regression (requires PyYAML) checks decoded block
+bytes, digest, job configuration and both scanners' command behavior
+against the canonical script using disposable Git repositories and fake
+scanner executables. It does not use real scanner content or GitHub
+credentials. Run the regression against the exact proposed public
+workflow before publication. Native Actions acceptance is still required;
+no cloud job was dispatched by this migration.
 
 The old Console workspace scanner is historical: it could report success
 from exit code alone, including skipped/empty coverage. Its source and
