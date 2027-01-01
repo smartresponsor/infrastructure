@@ -91,3 +91,7 @@ A real host's CLI/profile, role session, custody and consumer delivery need
 separate qualification before cutover. Do not treat source tests as proof of
 working live credentials or modify the existing Silver authorization solely
 to pass this suite.
+
+## Native provisioning
+
+Use [the Roles Anywhere provisioning and qualification workflow](provision/roles-anywhere.md) to commission a distinct host identity on Linux or Windows before admitting the provider to live use.
