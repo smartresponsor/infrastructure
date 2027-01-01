@@ -59,8 +59,15 @@ administrator independently approves the exact archive and manifest hashes.
 Copy `provision/profile-headless.example.json` to an owner-local manifest.
 Replace every placeholder, including commit, manifest pin, absolute **resolved**
 Node 22 executable (`readlink -f "$(command -v node)"`), and actual identity
-IDs/names. The OAuth values must be the site's own normalized origin/audience
-and issuer, not copied from another node. Keep all listeners loopback. Plan
+IDs/names. For the existing OAuth/Codex profile, OAuth values must be the site's own
+normalized origin/audience and issuer, not copied from another node.
+
+For a **private single-owner headless Console**, use
+`provision/profile-headless-private.example.json`. Replace `console.oauth`
+with exactly `"privateTunnel": {"scope":"read"}`, or explicitly select
+`"read-write"`. These modes are mutually exclusive: the private core listens
+only on 127.0.0.1:3336, never on 3333/3334/3335. The public Cloudflare and
+OAuth services are not required by this profile. Keep all listeners loopback. Plan
 contains no token and performs no host mutation:
 
 ```sh
@@ -72,7 +79,7 @@ python3 -I -B "$INFRA_ROOT/provision/profile-installer.py" check --manifest "$LO
 a native readiness claim. The manifest's `console.site` embeds the MCPP-40
 runtime site v1 (protected `/etc/console-mcp/site.json`); the installer envelope
 adds source/deployment artifact pins, Node path, service username/group and
-OAuth origins. No secrets in either JSON. Runtime identity is checked against
+either OAuth origins or the explicit private scope. No secrets in either JSON. Runtime identity is checked against
 site.ownerUid, site.sharedGid, site.serviceUid and real Linux users/groups.
 Source, immutable deployment, working repositories and state are distinct.
 The first native slice requires canonical `/var/lib/console-mcp` as state root;
@@ -199,3 +206,33 @@ seal, native VM install or OAuth login was performed by these source tests.
 Complete the clean Linux VM qualification and #550/#552 integration before
 admitting additional profiles. Existing GOLD/SILVER/Control were not changed.
 
+
+## Private OpenAI Tunnel enrollment (after LOCAL_CORE_READY)
+
+The private manifest generates an independent random root-only
+`/etc/console-mcp/credentials.token` and passes it to Console using
+systemd `LoadCredential=console-private-token:...`, not EnvironmentFile.
+The existing OAuth and local Codex profile retains its original credential
+file and listener contract. The installer doctor verifies 3336's exact process,
+rejects missing/wrong tokens, initializes, lists the bounded ChatGPT catalog
+and calls its read-only Console health tool. It does not assert tunnel or
+ChatGPT readiness.
+
+Connect only after local qualification. Provision a new OpenAI tunnel ID
+and a scoped Tunnels Read + Use Platform API key. Use a separate tunnel-client
+system service identity (no workspace rights) and a protected header file
+derived locally from credentials.token, prefixed with "Bearer ". The header
+and runtime key must be separate root-only inputs loaded into the tunnel
+service through systemd credentials. Do not paste secrets into a command,
+copy a GOLD/Bootstrap tunnel, or expose 3336 through public DNS. Use the
+same approved OpenAI tunnel-client binary already qualified on this site.
+For the authenticated local target use http://127.0.0.1:3336/mcp; inject the
+local Authorization header for both MCP discovery and forwarding. Configure a
+distinct loopback health port (e.g. 18770, after checking it is free).
+
+Use [OpenAI Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+for the current supported connection UI and flags. Enroll the new connector,
+then verify the actual new site's health call through ChatGPT. Record local
+and end-to-end evidence separately. This installer does not start or enable
+the tunnel service, alter any active Console deployment or replace existing
+public ingress. Native qualification is required before changing a live site.

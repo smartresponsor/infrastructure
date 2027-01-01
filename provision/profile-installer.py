@@ -36,7 +36,9 @@ PROFILES = {
                            "requires": [], "gate": "BOOTSTRAP_ISOLATION_AND_OWNER_NATIVE_QUALIFICATION_REQUIRED_MCPP_38"},
     "facade-ingress": {"units": [], "requires": [CORE], "gate": "SEPARATE_AUTHENTICATED_INGRESS_AND_FACADE_ADMISSION_REQUIRED"},
 }
-PORTS = (3333, 3334, 3335)  # Console's existing OAuth, Codex, runner listeners, all loopback.
+LEGACY_PORTS = (3333, 3334, 3335)
+PRIVATE_PORT = 3336
+PORTS = (*LEGACY_PORTS, PRIVATE_PORT)  # Reserve both mutually exclusive core listener sets.
 PATH_RE = re.compile(r"/[A-Za-z0-9_./-]+")
 NAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,30}")
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -99,6 +101,15 @@ def origin(value, path_allowed=False):
 def overlap(a, b):
     return a == b or a in b.parents or b in a.parents
 
+def private_profile(m):
+    return "privateTunnel" in m["console"]
+
+def profile_ports(m):
+    return (PRIVATE_PORT,) if private_profile(m) else LEGACY_PORTS
+
+def credential_name(m):
+    return "credentials.token" if private_profile(m) else "credentials.env"
+
 def validate(m):
     shape(m, {"schemaVersion","profiles"}, {"console"})
     require(type(m["schemaVersion"]) is int and m["schemaVersion"] == 1, "MANIFEST_VERSION_INVALID")
@@ -111,7 +122,8 @@ def validate(m):
     if CORE not in profiles:
         return m
     c = m["console"]
-    shape(c, {"sourceRoot","sourceCommit","runtimeManifestSha256","nodePath","serviceUser","serviceGroup","site","oauth"})
+    shape(c, {"sourceRoot","sourceCommit","runtimeManifestSha256","nodePath","serviceUser","serviceGroup","site"}, {"oauth","privateTunnel"})
+    require(("oauth" in c) != ("privateTunnel" in c), "EXACTLY_ONE_CORE_INGRESS_PROFILE_REQUIRED")
     source, node = map(path_value, (c["sourceRoot"], c["nodePath"]))
     require(type(c["sourceCommit"]) is str and SHA.fullmatch(c["sourceCommit"])
             and type(c["runtimeManifestSha256"]) is str and PIN.fullmatch(c["runtimeManifestSha256"]), "RELEASE_PIN_INVALID")
@@ -139,13 +151,18 @@ def validate(m):
         shape(s["desktop"], {"username","profileRoot","nodeExecutable"}, {"visibleServiceUid"})
         name(s["desktop"]["username"]); path_value(s["desktop"]["profileRoot"]); path_value(s["desktop"]["nodeExecutable"])
         if "visibleServiceUid" in s["desktop"]:positive(s["desktop"]["visibleServiceUid"])
-    oauth = c["oauth"]
-    shape(oauth, {"publicOrigin","issuer","audience"}, {"jwksUri"})
-    for key in ("publicOrigin","issuer","audience"):
-        require(origin(oauth[key]) == oauth[key], "OAUTH_ORIGIN_MUST_BE_NORMALIZED")
-    if "jwksUri" in oauth:
-        origin(oauth["jwksUri"], True)
-    require(oauth["publicOrigin"] == oauth["audience"], "OAUTH_AUDIENCE_ORIGIN_MISMATCH")
+    if private_profile(m):
+        shape(c["privateTunnel"], {"scope"})
+        require(s["profile"] == "headless" and profiles == [CORE] and
+                c["privateTunnel"]["scope"] in ("read", "read-write"), "PRIVATE_TUNNEL_PROFILE_INVALID")
+    else:
+        oauth = c["oauth"]
+        shape(oauth, {"publicOrigin","issuer","audience"}, {"jwksUri"})
+        for key in ("publicOrigin","issuer","audience"):
+            require(origin(oauth[key]) == oauth[key], "OAUTH_ORIGIN_MUST_BE_NORMALIZED")
+        if "jwksUri" in oauth:
+            origin(oauth["jwksUri"], True)
+        require(oauth["publicOrigin"] == oauth["audience"], "OAUTH_AUDIENCE_ORIGIN_MISMATCH")
     return m
 
 def protected(path, directory=False, private=False):
@@ -183,7 +200,9 @@ def render_core(m):
     pairs = {
         "User=console-mcp\n": "User=" + c["serviceUser"] + "\n",
         "Group=console-mcp\n": "Group=" + c["serviceGroup"] + "\n",
-        "EnvironmentFile=/etc/console-mcp/console-mcp.env\n": "EnvironmentFile=/etc/console-mcp/console-mcp.env\nEnvironmentFile=/etc/console-mcp/credentials.env\n",
+        "EnvironmentFile=/etc/console-mcp/console-mcp.env\n": "EnvironmentFile=/etc/console-mcp/console-mcp.env\n" + (
+            "LoadCredential=console-private-token:/etc/console-mcp/credentials.token\n" if private_profile(m)
+            else "EnvironmentFile=/etc/console-mcp/credentials.env\n"),
         "ExecStart=/usr/bin/node ": "ExecStart=" + c["nodePath"] + " ",
         "StateDirectory=console-mcp\n": "",  # installer creates only explicitly owned state dirs, no recursive chown
         "/var/lib/console-mcp": s["stateRoot"],
@@ -202,19 +221,21 @@ def render_core(m):
         "CONSOLE_MCP_WORKSPACE_ROOT":s["workspaceRoot"],
         "CONSOLE_MCP_TRANSCRIPT_DIR":s["stateRoot"]+"/transcript",
         "CONSOLE_MCP_HOST":"127.0.0.1",
-        "CONSOLE_MCP_PORT":"3333",
-        "CONSOLE_MCP_PUBLIC_ORIGIN":c["oauth"]["publicOrigin"],
-        "CONSOLE_MCP_OAUTH_AUDIENCE":c["oauth"]["audience"],
-        "CONSOLE_MCP_OAUTH_ISSUER":c["oauth"]["issuer"],
-        "CONSOLE_MCP_OAUTH_REQUIRED_SCOPE":"console:read",
-        "CONSOLE_MCP_OAUTH_READ_SCOPE":"console:read",
-        "CONSOLE_MCP_OAUTH_WRITE_SCOPE":"console:write",
+        "CONSOLE_MCP_PORT":str(profile_ports(m)[0]),
         # Legacy workspace-loaded in-process extensions are not selected.
         # This does not disable the independent systemd watchdog/release authority.
         "CONSOLE_MCP_EXTERNAL_WATCHDOG_HOST":"disabled",
     }
-    if "jwksUri" in c["oauth"]:
-        env["CONSOLE_MCP_OAUTH_JWKS_URI"] = c["oauth"]["jwksUri"]
+    if private_profile(m):
+        env.update({"CONSOLE_MCP_AUTH_MODE":"bearer","CONSOLE_MCP_PRIVATE_TUNNEL":"1",
+                    "CONSOLE_MCP_PRIVATE_TUNNEL_SCOPE":c["privateTunnel"]["scope"]})
+    else:
+        env.update({"CONSOLE_MCP_PUBLIC_ORIGIN":c["oauth"]["publicOrigin"],
+                    "CONSOLE_MCP_OAUTH_AUDIENCE":c["oauth"]["audience"],"CONSOLE_MCP_OAUTH_ISSUER":c["oauth"]["issuer"],
+                    "CONSOLE_MCP_OAUTH_REQUIRED_SCOPE":"console:read","CONSOLE_MCP_OAUTH_READ_SCOPE":"console:read",
+                    "CONSOLE_MCP_OAUTH_WRITE_SCOPE":"console:write"})
+        if "jwksUri" in c["oauth"]:
+            env["CONSOLE_MCP_OAUTH_JWKS_URI"] = c["oauth"]["jwksUri"]
     if "uploadRoot" in s:
         env["BROWSER_MCP_UPLOAD_ROOT"] = s["uploadRoot"]
     # Systemd env syntax is not shell. All values are validated single-line; quote consistently.
@@ -234,7 +255,8 @@ def plan(m):
         result["credentials"] = "FRESH_ROOT_ONLY_TOKEN_AT_INSTALL; NOT_INCLUDED_IN_PLAN"
         result["sourceCommit"] = m["console"]["sourceCommit"]
         result["runtimeManifestSha256"] = m["console"]["runtimeManifestSha256"]
-        result["ports"] = [{"port":p,"bind":"127.0.0.1"} for p in PORTS]
+        result["ports"] = [{"port":p,"bind":"127.0.0.1"} for p in profile_ports(m)]
+        result["ingress"] = "PRIVATE_OPENAI_TUNNEL" if private_profile(m) else "LOCAL_OAUTH_AND_CODEX"
     return result
 
 def gate(m):
@@ -383,20 +405,21 @@ def save_journal(j):
     os.replace(tmp,JOURNAL);sync(CONFIG)
 
 def owned_path(key):
-    require(key in ("console-mcp.service","console-mcp.env","credentials.env","site.json"), "JOURNAL_MEMBER_INVALID")
+    require(key in ("console-mcp.service","console-mcp.env","credentials.env","credentials.token","site.json"), "JOURNAL_MEMBER_INVALID")
     return (SYSTEM if key.endswith(".service") else CONFIG)/key
 
 def check_installed(j, partial=False):
     require(type(j) is dict and set(j)=={"schemaVersion","manifestPin","phase","files","started"}
             and j["schemaVersion"]==1 and j["phase"] in ("installing","installed","activating","active","rolling-back")
             and type(j["started"]) is bool and type(j["files"]) is dict
-            and set(j["files"])=={"console-mcp.service","console-mcp.env","site.json","credentials.env"},
+            and set(j["files"]) in ({"console-mcp.service","console-mcp.env","site.json","credentials.env"},
+                                    {"console-mcp.service","console-mcp.env","site.json","credentials.token"}),
             "JOURNAL_SCHEMA_INVALID")
     for key, expected in j["files"].items():
         require(type(expected) is str and PIN.fullmatch(expected),"JOURNAL_PIN_INVALID")
         p=owned_path(key)
         if partial and not os.path.lexists(p):continue
-        require(digest(read_bounded(p,trusted=True,private=key=="credentials.env"))==expected,
+        require(digest(read_bounded(p,trusted=True,private=key.startswith("credentials.")))==expected,
                 "INSTALLED_PROFILE_DRIFT:"+key)
     require(not os.path.lexists(SYSTEM/"console-mcp.service.d"),"UNEXPECTED_CORE_DROPIN")
 
@@ -445,7 +468,7 @@ def install(m,pin):
     uid,gid=identity(c)
     require(not os.path.lexists(c["site"]["stateRoot"]), "STATE_ROOT_ALREADY_EXISTS_OPERATOR_REVIEW_REQUIRED")
     content=render_core(m)
-    content["credentials.env"]=("CONSOLE_MCP_BEARER_TOKEN="+secrets.token_hex(32)+"\n").encode()
+    content[credential_name(m)]=(("" if private_profile(m) else "CONSOLE_MCP_BEARER_TOKEN=")+secrets.token_hex(32)+"\n").encode()
     verify_unit_syntax(content["console-mcp.service"])
     protected_chain(CONFIG.parent,directory=True)
     CONFIG.mkdir(mode=0o755);CONFIG.chmod(0o755)
@@ -453,8 +476,8 @@ def install(m,pin):
              "files":{key:digest(raw) for key,raw in content.items()}}
     write_new(JOURNAL,encode(journal),0o600)
     state_dirs(c["site"],uid,gid)
-    for key in ("site.json","console-mcp.env","credentials.env","console-mcp.service"):
-        write_new(owned_path(key),content[key],0o600 if key=="credentials.env" else 0o644)
+    for key in ("site.json","console-mcp.env",credential_name(m),"console-mcp.service"):
+        write_new(owned_path(key),content[key],0o600 if key.startswith("credentials.") else 0o644)
     run(["/usr/bin/systemctl","daemon-reload"])
     journal["phase"]="installed";save_journal(journal)
     return {"status":"INSTALLED_NOT_STARTED_NOT_ENABLED"}
@@ -514,6 +537,7 @@ def rpc_list(port,token):
     require(status==200 and type(response) is dict and response.get("id")==2 and
             isinstance(response.get("result"),dict) and isinstance(response["result"].get("tools"),list)
             and response["result"]["tools"],"AUTHENTICATED_MCP_TOOL_LIST_FAILED")
+    return protocol,response["result"]["tools"]
 
 
 def loaded_core():
@@ -550,24 +574,43 @@ def doctor(m,pin):
             and fields.get("FragmentPath")==str(SYSTEM/"console-mcp.service"),"LOADED_CORE_UNIT_MISMATCH")
     process_identity(pid,m["console"])
     current=listeners()
-    require(set(current)==set(PORTS) and all(addr=="127.0.0.1:"+str(p)
+    require(set(current)==set(profile_ports(m)) and all(addr=="127.0.0.1:"+str(p)
             and re.search(r"\bpid="+pid+r",",row) for p, rows in current.items() for addr,row in rows),
             "LISTENER_SCOPE_OR_PID_MISMATCH")
-    token_raw=read_bounded(CONFIG/"credentials.env",trusted=True,private=True)
-    require(re.fullmatch(rb"CONSOLE_MCP_BEARER_TOKEN=[a-f0-9]{64}\n",token_raw),"CREDENTIAL_FORMAT_INVALID")
-    token=token_raw.decode().split("=",1)[1].strip()
+    token_raw=read_bounded(CONFIG/credential_name(m),trusted=True,private=True)
     # Actual request through each endpoint. Never reveal tokens or RPC bodies.
     q={"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
-    require(all(request(port,"/mcp",q)[0]==401 for port in PORTS),"UNAUTHENTICATED_REQUEST_NOT_DENIED")
-    for port in (3334,3335):rpc_list(port,token)
-    status,meta=request(3333,"/.well-known/oauth-protected-resource")
-    require(status==200 and type(meta) is dict and meta.get("resource")==m["console"]["oauth"]["publicOrigin"]
-            and meta.get("authorization_servers")==[m["console"]["oauth"]["issuer"]+"/"],
-            "OAUTH_RESOURCE_METADATA_MISMATCH")
+    require(all(request(port,"/mcp",q)[0]==401 for port in profile_ports(m)),"UNAUTHENTICATED_REQUEST_NOT_DENIED")
+    if private_profile(m):
+        require(re.fullmatch(rb"[a-f0-9]{64}\n",token_raw),"CREDENTIAL_FORMAT_INVALID")
+        token=token_raw.decode().strip()
+        require(request(PRIVATE_PORT,"/mcp",q,secrets.token_hex(32))[0]==401,"WRONG_PRIVATE_TOKEN_NOT_DENIED")
+        protocol,tools=rpc_list(PRIVATE_PORT,token)
+        require(0<len(tools)<=256 and all(type(t) is dict and type(t.get("name")) is str for t in tools),
+                "PRIVATE_CATALOG_INVALID")
+        require(len({t["name"] for t in tools})==len(tools),"PRIVATE_CATALOG_DUPLICATE")
+        if m["console"]["privateTunnel"]["scope"]=="read":
+            require(all(t.get("annotations",{}).get("readOnlyHint") is True for t in tools),
+                    "PRIVATE_READ_CATALOG_MUTATION")
+        status,health=request(PRIVATE_PORT,"/mcp",{"jsonrpc":"2.0","id":3,"method":"tools/call",
+            "params":{"name":"read_.system.console.health","arguments":{}}},token,protocol)
+        require(status==200 and type(health) is dict and health.get("id")==3 and
+                health.get("result",{}).get("structuredContent",{}).get("ok") is True,
+                "PRIVATE_AUTHENTICATED_HEALTH_FAILED")
+        result={"oauthAuthenticated":"NOT_SELECTED","bearerAuthenticated":[PRIVATE_PORT],
+                "privateCatalogCount":len(tools),"outboundTunnel":"OPERATOR_ENROLLMENT_PENDING"}
+    else:
+        require(re.fullmatch(rb"CONSOLE_MCP_BEARER_TOKEN=[a-f0-9]{64}\n",token_raw),"CREDENTIAL_FORMAT_INVALID")
+        token=token_raw.decode().split("=",1)[1].strip()
+        for port in (3334,3335):rpc_list(port,token)
+        status,meta=request(3333,"/.well-known/oauth-protected-resource")
+        require(status==200 and type(meta) is dict and meta.get("resource")==m["console"]["oauth"]["publicOrigin"]
+                and meta.get("authorization_servers")==[m["console"]["oauth"]["issuer"]+"/"],
+                "OAUTH_RESOURCE_METADATA_MISMATCH")
+        result={"oauthAuthenticated":"OPERATOR_TOKEN_QUALIFICATION_PENDING","bearerAuthenticated":[3334,3335]}
     require(loaded_core().get("MainPID")==pid, "CORE_PID_CHANGED_DURING_QUALIFICATION")
     process_identity(pid,m["console"])
-    return {"status":"LOCAL_CORE_READY", "oauthAuthenticated":"OPERATOR_TOKEN_QUALIFICATION_PENDING",
-            "bearerAuthenticated":[3334,3335],"unauthenticatedDenied":list(PORTS),
+    return {"status":"LOCAL_CORE_READY", **result,"unauthenticatedDenied":list(profile_ports(m)),
             "optional":{key:"NOT_SELECTED" for key in PROFILES if key!=CORE},
             "publicIngress":False}
 
@@ -606,7 +649,7 @@ def rollback(m,pin):
     if not os.path.lexists(CONFIG):return {"status":"NO_PROFILE_INSTALLED_NO_MUTATION"}
     j=read_journal(pin)
     require(not os.path.lexists(LEGACY_CONTROLLER), "EXISTING_RELEASE_AUTHORITY")
-    require(set(p.name for p in CONFIG.iterdir())<={"profile-install.json","site.json","console-mcp.env","credentials.env"},
+    require(set(p.name for p in CONFIG.iterdir())<={"profile-install.json","site.json","console-mcp.env",credential_name(m)},
             "UNEXPECTED_CONFIG_MEMBER")
     if os.path.lexists(owned_path("console-mcp.service")):
         state,_=run(["/usr/bin/systemctl","is-enabled","console-mcp.service"],accepted=(0,1,3,4))
@@ -618,10 +661,10 @@ def rollback(m,pin):
             active,_=run(["/usr/bin/systemctl","is-active","console-mcp.service"],accepted=(0,3,4))
             require(active in ("inactive","unknown","failed"),"UNEXPECTED_CORE_EXISTING_RUNTIME")
     j["phase"]="rolling-back";j["started"]=False;save_journal(j)
-    for key in ("console-mcp.service","site.json","console-mcp.env","credentials.env"):
+    for key in ("console-mcp.service","site.json","console-mcp.env",credential_name(m)):
         target=owned_path(key)
         if os.path.lexists(target):
-            require(digest(read_bounded(target,trusted=True,private=key=="credentials.env"))==j["files"][key],
+            require(digest(read_bounded(target,trusted=True,private=key.startswith("credentials.")))==j["files"][key],
                     "ROLLBACK_DRIFT")
             target.unlink();sync(target.parent)
     JOURNAL.unlink();sync(CONFIG)
