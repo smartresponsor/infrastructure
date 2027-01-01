@@ -61,6 +61,17 @@ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
 fi
 set -euo pipefail
 
+# Fresh profile doctor checks only the manifest-selected runtime. The legacy
+# fleet diagnostic remains available for existing hosts without a profile receipt.
+if [[ "${1:-}" == "--manifest" && "$#" == 2 ]]; then
+  infra_root="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+  exec /usr/bin/python3 -I -B "${infra_root}/provision/profile-installer.py" doctor --manifest "$2"
+fi
+if [[ "$#" != 0 || -e /etc/console-mcp/profile-install.json ]]; then
+  echo "For a fresh-profile installation run doctor.sh --manifest <protected-manifest>." >&2
+  exit 64
+fi
+
 if [[ -z "${CONSOLE_MCP_ROOT:-}" || "${CONSOLE_MCP_ROOT}" != /* || ! -d "${CONSOLE_MCP_ROOT}" ]]; then
   printf 'Set CONSOLE_MCP_ROOT to the absolute selected runtime root.\n' >&2
   exit 1

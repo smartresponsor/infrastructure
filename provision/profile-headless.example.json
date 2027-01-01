@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "profiles": ["console-core"],
+  "console": {
+    "sourceRoot": "/home/builder/mcp/console-mcp",
+    "sourceCommit": "0000000000000000000000000000000000000000",
+    "runtimeManifestSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "nodePath": "/usr/bin/node",
+    "serviceUser": "cmcp-site",
+    "serviceGroup": "cmcp-site",
+    "site": {
+      "schemaVersion": 1,
+      "platform": "linux",
+      "profile": "headless",
+      "workspaceRoot": "/srv/site-workspace",
+      "deploymentRoot": "/opt/console-mcp",
+      "stateRoot": "/var/lib/console-mcp",
+      "ownerUid": 1200,
+      "sharedGid": 2200,
+      "serviceUid": 901
+    },
+    "oauth": {
+      "publicOrigin": "https://mcp.example.invalid",
+      "issuer": "https://issuer.example.invalid",
+      "audience": "https://mcp.example.invalid"
+    }
+  }
+}

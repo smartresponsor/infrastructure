@@ -53,28 +53,12 @@ BOOTSTRAP_ENV_PY
 
 check_only=false
 case "$#:${1:-}" in
-  0:) ;;
+  0:) printf "%s\n" "Legacy coupled native installation is retired. Use provision/profile-installer.py plan/check with an explicit reviewed manifest (MCPP-39)." >&2; exit 64 ;;
   1:--print-env) render_bootstrap_env; exit ;;
   1:--check) check_only=true ;;
   *) echo "Usage: $0 [--print-env | --check]" >&2; exit 64 ;;
 esac
 
-if ! "$check_only"; then
-  if [[ "${EUID}" -ne 0 ]]; then
-    echo "Run as root: sudo $0" >&2
-    exit 1
-  fi
-  if [[ ! -f "${deployment_root}/dist/index.js" ]]; then
-    echo "Missing compiled runtime under ${deployment_root}; build before installing units." >&2
-    exit 1
-  fi
-  for command in systemctl node install python3 setfacl runuser; do
-    command -v "${command}" >/dev/null || {
-      echo "Required command is unavailable: ${command}" >&2
-      exit 1
-    }
-  done
-fi
 
 render_unit() {
   python3 - "$1" "$2" "${deployment_root}" "${workspace_root}" "${check_only}" <<'UNIT_PY'
@@ -131,13 +115,8 @@ fi
 staging_dir="$(mktemp -d -- "${staging_parent}/console-mcp-systemd.XXXXXXXX")"
 trap 'rm -rf -- "${staging_dir}"' EXIT
 unit_sources=("${unit_source}" "${browser_unit_source}" "${watchdog_unit_source}" "${watchdog_timer_source}")
-install_browsing=false
-if ! "$check_only" && [[ -f "${config_dir}/browsing.env" ]]; then
-  install_browsing=true
-fi
-if "$check_only" || "$install_browsing"; then
-  unit_sources+=("${infrastructure_root}/service/browser-mcp-worker.service")
-fi
+# Compatibility preview always validates all canonical templates. It never installs /var/lib/console-mcp/run or any other state.
+unit_sources+=("${infrastructure_root}/service/browser-mcp-worker.service")
 for source in "${unit_sources[@]}"; do
   render_unit "${source}" "${staging_dir}/${source##*/}"
 done
@@ -145,48 +124,3 @@ if "$check_only"; then
   printf 'Console MCP systemd templates and bootstrap environment: OK (not installed).\n'
   exit 0
 fi
-
-id -u console-mcp >/dev/null 2>&1 || useradd --system --home-dir /var/lib/console-mcp --create-home --shell /usr/sbin/nologin console-mcp
-if [[ "${deployment_root}" == /home/* ]]; then
-  relative_home="${deployment_root#/home/}"
-  home_dir="/home/${relative_home%%/*}"
-  # The unprivileged runtime and capability-limited root watchdog need traversal only.
-  setfacl -m u:console-mcp:--x,u:root:--x "${home_dir}"
-fi
-# The hardened root observer lacks CAP_DAC_OVERRIDE; grant only script read/traversal.
-setfacl -m u:root:r-x "${repository_root}/ops/ubuntu/script"
-setfacl -m u:root:r-x "${repository_root}"/ops/ubuntu/script/*.sh
-runuser -u console-mcp -- test -r "${deployment_root}/dist/index.js"
-install -d -o root -g console-mcp -m 0750 "${config_dir}"
-for source in "${unit_sources[@]}"; do
-  name="${source##*/}"
-  install -m 0644 -- "${staging_dir}/${name}" "/etc/systemd/system/${name}"
-done
-if "$install_browsing"; then
-  systemctl enable browser-mcp-worker.service
-fi
-chmod 0755 "${repository_root}"/ops/ubuntu/script/*.sh
-install -d -o console-mcp -g console-mcp -m 0750 /var/lib/console-mcp/run /var/lib/console-mcp/log /var/lib/console-mcp/transcript
-mkdir -p "${deployment_root}/var/run" "${deployment_root}/var/log" "${deployment_root}/var/transcript"
-
-if [[ ! -f "${env_target}" ]]; then
-  install -o root -g console-mcp -m 0640 /dev/stdin "${env_target}" <<< "${bootstrap_env}"
-  echo "Created ${env_target}; fill the OAuth and bearer values before enabling the service." >&2
-else
-  echo "Preserved existing ${env_target}." >&2
-fi
-
-if [[ ! -f "${browser_env_target}" ]]; then
-  install -o root -g console-mcp -m 0640 "${browser_env_example}" "${browser_env_target}"
-  echo "Created ${browser_env_target}; configure the verified Edge executable before starting the browser worker." >&2
-else
-  echo "Preserved existing ${browser_env_target}." >&2
-fi
-
-systemctl daemon-reload
-systemctl enable console-mcp.service
-systemctl enable console-mcp-browser.service
-systemctl enable console-mcp-watchdog.timer
-systemctl reset-failed console-mcp.service
-systemctl reset-failed console-mcp-browser.service console-mcp-watchdog.service || true
-echo "Installed Console MCP, browser worker, and health watchdog units. Start them after configuration with systemctl start console-mcp.service console-mcp-browser.service console-mcp-watchdog.timer."

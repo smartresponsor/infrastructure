@@ -1,0 +1,201 @@
+# Fresh headless profile installer (MCPP-39 / #551)
+
+This is the **fresh-host** deployment lane, not the protected production release
+controller or Windows lifecycle tool. Existing deployment controllers, unit
+drop-ins, installed configurations, occupied listeners, and any unqualified
+optional profile are refused. Never use it to switch GOLD/SILVER or update a
+running Console release. Native Windows/macOS remain separately qualified
+platforms; no changes to their scripts or admission contracts.
+
+## Explicit profile composition
+
+| Profile | Source plan | Native install / activation |
+|---|---|---|
+| `console-core` | Core unit, public/nonsecret env and protected site v1 | Fresh local-only candidate; requires sealed artifact, explicit service identity and workspace, MCPP-40 runtime, VM qualification below |
+| `browser-worker` | Requires Console + desktop site; independent Edge/Browsing units | Held: canonical desktop/browser-pair binding, profile custody and authenticated worker qualification |
+| `watchdog` | Requires Console; independent timer/service | Held: reviewed deployment-controller authority and native observation/recovery qualification; never bypass its lock |
+| `bootstrap-executor` | Independent transport, executor service and socket | Held: MCPP-38 (#550) native cross-UID credential/IPC qualification and canonical Bootstrap installer contract |
+| `facade-ingress` | Requires Console; independent ingress definition | Held: independent authentication, least-privilege facade admission and positive OAuth proof |
+
+No dependencies are implicitly selected. In the current slice, only exact
+`["console-core"]` can proceed past the native gate. Unselected components
+are `NOT_SELECTED`; selected but not yet natively admitted are `BLOCKED`.
+This is deliberate, not a bypass or false claim that all five profiles work.
+No browser, watchdog, Bootstrap, facade or tunnel unit is installed, enabled,
+started, stopped or overwritten by headless core. The documented
+`CONSOLE_MCP_EXTERNAL_WATCHDOG_HOST=disabled` controls only legacy in-process
+workspace extensions; it is not a watchdog/deployment gate switch.
+
+## 1. Read-only source qualification and packaging
+
+Use an independent **clean** checkout on a new VM, not an existing installation.
+Pin the reviewed Console commit (including MCPP-40) and Infrastructure commit.
+Build from an unprivileged owner account:
+
+```sh
+cd "$CONSOLE_SOURCE_ROOT"
+git rev-parse HEAD
+git status --short
+npm ci --ignore-scripts --no-audit --no-fund
+npm run typecheck
+npm run build
+npm run test:ubuntu-diagnostics
+
+# Place the candidate archive OUTSIDE the source checkout.
+python3 -I -B "$INFRA_ROOT/provision/profile-artifact.py" pack \
+  --source "$CONSOLE_SOURCE_ROOT" --source-sha "$REVIEWED_SHA" \
+  --output "$CANDIDATE_ARCHIVE"
+```
+
+The packer checks the Git commit and every tracked blob/mode against its tree,
+includes only tracked source and compiled `dist/` + locked-dependency
+`node_modules/`, and emits a deterministic archive SHA256, manifest SHA256 and
+build fingerprint; it does not include the owner's local untracked `.env`,
+profiles, Git metadata, credentials, or `var/`. Keep the candidate private.
+The artifact may contain the full reviewed public checkout/dependencies; it is
+not a signed independent build receipt or production-release admission. The
+administrator independently approves the exact archive and manifest hashes.
+
+Copy `provision/profile-headless.example.json` to an owner-local manifest.
+Replace every placeholder, including commit, manifest pin, absolute **resolved**
+Node 22 executable (`readlink -f "$(command -v node)"`), and actual identity
+IDs/names. The OAuth values must be the site's own normalized origin/audience
+and issuer, not copied from another node. Keep all listeners loopback. Plan
+contains no token and performs no host mutation:
+
+```sh
+python3 -I -B "$INFRA_ROOT/provision/profile-installer.py" plan --manifest "$LOCAL_MANIFEST"
+python3 -I -B "$INFRA_ROOT/provision/profile-installer.py" check --manifest "$LOCAL_MANIFEST"
+```
+
+`check` verifies the selected source commit, tracked files and Node 22. It is not
+a native readiness claim. The manifest's `console.site` embeds the MCPP-40
+runtime site v1 (protected `/etc/console-mcp/site.json`); the installer envelope
+adds source/deployment artifact pins, Node path, service username/group and
+OAuth origins. No secrets in either JSON. Runtime identity is checked against
+site.ownerUid, site.sharedGid, site.serviceUid and real Linux users/groups.
+Source, immutable deployment, working repositories and state are distinct.
+The first native slice requires canonical `/var/lib/console-mcp` as state root;
+alternate state roots plan correctly but remain held while state-sensitive
+runtime capabilities are qualified. The site read/write boundary cannot be
+changed by MCP workspace edits.
+
+## 2. Separate administrative preparation and immutable seal
+
+Only from the local administrator's trusted shell on a fresh test VM, after
+independent source and archive approval:
+
+- Install the exact reviewed Infrastructure Python scripts
+  (`provision/profile-installer.py`, `provision/profile-artifact.py`) and canonical
+  `service/console-mcp.service` template under a **root-owned non-writable
+  administrative tree**, preserving relative paths. Verify the installed file
+  SHA256 values against the reviewed Git version; never execute a mutable
+  workspace script as root. This document calls that tree `ADMIN_INFRA_ROOT`.
+- Pre-provision a dedicated system account, primary group and non-privileged
+  shared workspace group using locally chosen IDs. The service account has a
+  nologin shell, home exactly `/var/lib/console-mcp`, no sudo/lxd/docker/etc.
+  membership, and only its primary group plus the explicit shared workspace
+  group. Example for an **unoccupied** site (substitute verified free names/IDs):
+  `groupadd --system --gid <service-gid> <service-group>`;
+  `useradd --system --uid <service-uid> --gid <service-group> --groups <shared-group> --home-dir /var/lib/console-mcp --no-create-home --shell /usr/sbin/nologin <service-user>`.
+  Owner controls a single admitted workspace; on a fresh directory, create it
+  with exact owner:shared-group and mode 2770 (ensure parent traversal is
+  intentional). Do not recursively chown, apply blanket ACLs, grant sudo,
+  use the owner as service user, or change existing worktree permissions. The
+  installer preflights actual read/write/traverse using the selected service
+  identity before writing any profile files.
+- Retain state/deployment paths separately. The fresh profile never adopts an
+  existing state directory, existing Console config, unit, drop-in, or occupied
+  port. Existing live nodes use their existing authority. A fresh seal has
+  no activation or migration authority.
+- Transfer the approved archive to a root-only file with mode 0600 (e.g.
+  root-owned `/root/console-candidate.tar`); compare its SHA256 to the explicitly
+  approved pin. Store the manifest similarly in a protected root-owned location.
+  Verify the checksum of the approved manifest and use the same bytes on each
+  command. No secrets are printed or copied between sites.
+
+```sh
+sudo -n /usr/bin/python3 -I -B "$ADMIN_INFRA_ROOT/provision/profile-artifact.py" seal \
+  --archive "$ROOT_ARCHIVE" --artifact-sha256 "$APPROVED_ARCHIVE_SHA256" \
+  --manifest-sha256 "$APPROVED_MANIFEST_SHA256" --source-sha "$REVIEWED_SHA" \
+  --destination "$DEPLOYMENT_ROOT"
+
+sudo -n /usr/bin/python3 -I -B "$ADMIN_INFRA_ROOT/provision/profile-installer.py" install --manifest "$ROOT_MANIFEST"
+```
+
+The sealer accepts only a separately approved, bounded, root-protected archive.
+It validates every member and link lexically, manually writes regular files
+(no archive extraction helpers), verifies complete root-owned file/hash
+inventory and Console build fingerprint, then publishes to an absent
+destination under a protected `/opt` or `/srv` parent. Existing release
+controller trees are refused. It creates three empty immutable mountpoints
+(`var/run`, `var/log`, `var/transcript`). The fresh installer separately
+revalidates all sealed bytes and root-only custody, including MCPP-40's
+`dist/Policy/LinuxSiteConfig.js`. The core service uses a fixed least-privilege
+unit template (NoNewPrivileges, ProtectSystem, empty capabilities, restricted
+namespaces) with explicit identity, Node path and roots. A fresh random bearer
+is generated locally into root:root 0600
+`/etc/console-mcp/credentials.env`, distinct from site settings. The service
+receives its own environment; this does not establish arbitrary-command
+isolation inside Console and does not relax Bootstrap's separate isolation gate.
+
+`install` writes only the core unit, environment, site, credential and
+private receipt; creates narrowly owned fresh runtime state; daemon-reloads
+without enabling/starting anything. Same manifest and exact installed bytes =
+idempotent. The root-only journal records expected payload hashes before
+publication; a partial transaction must be rolled back rather than overwritten.
+State and immutable candidate are retained for inspection.
+
+## 3. Explicit activation and profile-aware doctor
+
+```sh
+sudo -n /usr/bin/python3 -I -B "$ADMIN_INFRA_ROOT/provision/profile-installer.py" activate --manifest "$ROOT_MANIFEST"
+sudo -n /usr/bin/python3 -I -B "$ADMIN_INFRA_ROOT/provision/profile-installer.py" doctor --manifest "$ROOT_MANIFEST"
+# diagnostic/doctor.sh --manifest "$ROOT_MANIFEST" delegates to same doctor.
+```
+
+Activation starts only its own inactive core unit, then checks the exact
+systemd-loaded unit without drop-ins and exact PID-reported loopback listeners
+3333 (OAuth), 3334 (Codex bearer), 3335 (existing runner bearer). It checks all
+three deny unauthenticated `/mcp`; verifies protected-resource metadata, then
+performs actual authenticated MCP initialization, notification and tools/list
+on 3334/3335. A failing gate stops only this new core; existing services and
+other nodes are untouched. No public ingress or boot enablement is performed.
+Positive OAuth access with a real operator-approved token, admitted tool
+projection and host isolation require separate native acceptance (do not open
+a tunnel merely after metadata/401/bearer PASS). This is a local candidate
+readiness receipt, not permission to expose an endpoint.
+
+```sh
+sudo -n /usr/bin/python3 -I -B "$ADMIN_INFRA_ROOT/provision/profile-installer.py" rollback --manifest "$ROOT_MANIFEST"
+```
+
+Rollback verifies the exact receipt/pins and ownership of all staged files,
+refuses external config/drop-ins or operator-added enablement, stops only a
+core started by this installer, removes only its files and leaves runtime
+state and immutable artifact in place. Interrupted rollback may be resumed
+with the same manifest. Reusing retained runtime state on a future fresh
+install requires a separately reviewed state migration; there is no automatic
+state deletion or recursive takeover.
+
+## Qualification status and remaining boundaries
+
+Run from this Infrastructure checkout:
+
+```sh
+python3 -I -B qualification/profile-installer-regression.py
+python3 -I -B qualification/profile-artifact-regression.py
+bash -n provision/install-systemd.sh diagnostic/doctor.sh
+CONSOLE_MCP_SOURCE_ROOT="$CONSOLE_SOURCE_ROOT" node qualification/ubuntu-worker-path-regression.mjs
+node diagnostic/ubuntu-doctor-cdp-regression.mjs
+```
+
+Source-only fixtures cover two independent sites, alternate service IDs and
+Node paths, exact manifest/role/paths refusal, legacy coupled installation
+refusal, real systemd unit syntax, deterministic tracked-blob packaging,
+no local env in archive, archive path/link escapes, mocked scoped
+install/start/rollback and endpoint identity/authentication. No genuine root
+seal, native VM install or OAuth login was performed by these source tests.
+Complete the clean Linux VM qualification and #550/#552 integration before
+admitting additional profiles. Existing GOLD/SILVER/Control were not changed.
+
