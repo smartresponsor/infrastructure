@@ -150,6 +150,19 @@ def safe_link(name,link,names,seen=None):
     else:
         require(names[target].isreg(),"ARCHIVE_LINK_NOT_REGULAR")
 
+def normalize_runtime_directories(stage):
+    # mkdir's mode is masked by the caller's umask; enforce immutable
+    # traversable directory modes while the tree is still inside the
+    # root-only temporary parent. Never follow directory symlinks.
+    for root, dirs, _ in os.walk(stage, topdown=True, followlinks=False):
+        require(all(not (Path(root)/d).is_symlink() for d in dirs), "STAGED_DIRECTORY_LINK")
+        fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            st=os.fstat(fd)
+            require(st.st_uid==os.geteuid() and not st.st_mode&0o022, "STAGED_DIRECTORY_CUSTODY")
+            os.fchmod(fd,0o755);os.fsync(fd)
+        finally:os.close(fd)
+
 def seal(source,artifact_pin,manifest_pin,sha,dest):
     require(os.getuid()==os.geteuid()==0 and sys.flags.isolated,"ROOT_ISOLATED_ADMIN_REQUIRED")
     protected_chain(Path(__file__).resolve());protected_chain(BASE/"provision/profile-installer.py")
@@ -203,6 +216,7 @@ def seal(source,artifact_pin,manifest_pin,sha,dest):
                         target.symlink_to(t.linkname)
                 for child in ("run","log","transcript"):
                     (stage/"var"/child).mkdir(mode=0o755,parents=True,exist_ok=False)
+                normalize_runtime_directories(stage)
                 c={"site":{"deploymentRoot":str(stage)},"runtimeManifestSha256":manifest_pin,"sourceCommit":sha}
                 # Temporary root is protected and root-only; verifier uses same contract as install.
                 api["verify_release"](c)
