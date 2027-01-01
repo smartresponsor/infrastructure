@@ -79,6 +79,28 @@ class Artifacts(unittest.TestCase):
         for link in ("/etc/passwd","../../../outside","missing","x"):
             with self.subTest(link=link),self.assertRaises(api["Refused"]):api["safe_link"](good.name,link,names)
 
+    def test_strict_umask_does_not_make_runtime_unreadable(self):
+        with tempfile.TemporaryDirectory(prefix="private-stage-") as tmp:
+            parent=Path(tmp);stage=parent/"runtime"
+            old=os.umask(0o077)
+            try:
+                (stage/"node_modules/pkg").mkdir(parents=True,mode=0o755)
+                (stage/"dist/Policy").mkdir(parents=True,mode=0o755)
+                (stage/"var/run").mkdir(parents=True,mode=0o755)
+                (stage/"dist/index.js").write_text("synthetic")
+            finally:os.umask(old)
+            self.assertEqual(stage.stat().st_mode&0o777,0o700)
+            before=(stage/"dist/index.js").stat().st_mode&0o777
+            api["normalize_runtime_directories"](stage)
+            self.assertEqual(parent.stat().st_mode&0o777,0o700)
+            for path in [stage,*[p for p in stage.rglob("*") if p.is_dir()]]:
+                self.assertEqual(path.stat().st_mode&0o777,0o755)
+            self.assertEqual((stage/"dist/index.js").stat().st_mode&0o777,before)
+            (stage/"bad").symlink_to(parent,target_is_directory=True)
+            with self.assertRaisesRegex(api["Refused"],"STAGED_DIRECTORY_LINK"):
+                api["normalize_runtime_directories"](stage)
+            self.assertEqual(parent.stat().st_mode&0o777,0o700)
+
     def test_root_seal_not_available_as_builder(self):
         if os.geteuid()==0:self.skipTest("root fixture does not call real seal")
         with self.assertRaisesRegex(api["Refused"],"ROOT_ISOLATED_ADMIN_REQUIRED"):
