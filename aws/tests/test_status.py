@@ -68,7 +68,9 @@ class AwsStatusTests(unittest.TestCase):
 
     @patch("aws.transport.cli.subprocess.run")
     def test_invalid_reference_or_operation_never_runs(self, run):
-        for op, ref in [("metadata", "--bad; injected"), ("metadata", "--debug"), ("write", None), ("identity", "ref")]:
+        for op, ref in [("metadata", "--bad; injected"), ("metadata", "--debug"), ("metadata", "file:///tmp/example"),
+                        ("metadata", "fileb:///tmp/example"), ("metadata", "https://invalid.example"),
+                        ("write", None), ("identity", "ref")]:
             with self.assertRaises(AwsDiagnosticError):
                 self.cli._read(op, ref)
         run.assert_not_called()
@@ -85,6 +87,8 @@ class AwsStatusTests(unittest.TestCase):
             {"VersionIdsToStages": {"a": ["AWSCURRENT"]}, "DeletedDate": "2027-01-01"},
             {"VersionIdsToStages": {"a": ["AWSCURRENT"], "b": ["AWSCURRENT"]}},
             {"VersionIdsToStages": {"a": "AWSCURRENT"}},
+            {"VersionIdsToStages": {"a": ["AWSCURRENT", "AWSPREVIOUS"]}},
+            {"VersionIdsToStages": {"a": ["AWSCURRENT", "AWSCURRENT"]}},
         ]:
             cli = Mock()
             cli.caller_identity.return_value = {
@@ -114,6 +118,22 @@ class AwsStatusTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(report["identity_verified"])
         self.assertEqual(report["metadata"], [{"target": 1, "ok": False, "status": "ACCESS_DENIED"}])
+
+    def test_metadata_arn_account_and_region_mismatch_do_not_query_metadata(self):
+        cli = Mock()
+        cli.region = "us-east-2"
+        cli.caller_identity.return_value = {
+            "Account": ACCOUNT, "Arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/{ROLE}/s"
+        }
+        refs = [
+            "arn:aws:secretsmanager:us-east-2:999999999999:secret:example-abcdef",
+            f"arn:aws:secretsmanager:us-west-2:{ACCOUNT}:secret:example-abcdef",
+        ]
+        report, code = qualify(cli, ACCOUNT, ROLE, refs)
+        self.assertEqual(code, 1)
+        self.assertEqual([row["status"] for row in report["metadata"]],
+                         ["SECRET_IDENTITY_MISMATCH", "SECRET_IDENTITY_MISMATCH"])
+        cli.describe_secret_metadata.assert_not_called()
 
     def test_invalid_expected_identity(self):
         cli = Mock()

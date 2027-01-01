@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from aws.transport.cli import AwsCli, AwsDiagnosticError
+from aws.transport.cli import AwsCli, AwsDiagnosticError, _SECRET_ARN, _valid_secret_reference
 
 _ACCOUNT = re.compile(r"[0-9]{12}")
 _ROLE = re.compile(r"[A-Za-z0-9_+=,.@-]{1,64}")
@@ -31,16 +31,27 @@ def qualify(cli: AwsCli, account: str, role: str, references: list[str]) -> tupl
     rows = []
     for index, reference in enumerate(references, start=1):
         try:
+            # A full secret ARN must agree with the qualified account/region.
+            # Name references are scoped by the configured AWS profile.
+            if not _valid_secret_reference(reference):
+                raise AwsDiagnosticError("INVALID_SECRET_REFERENCE")
+            if reference.startswith("arn:"):
+                match = _SECRET_ARN.fullmatch(reference)
+                if match is None or match.group(1) != cli.region or match.group(2) != account:
+                    raise AwsDiagnosticError("SECRET_IDENTITY_MISMATCH")
             metadata = cli.describe_secret_metadata(reference)
             versions = metadata.get("VersionIdsToStages")
             if not isinstance(versions, dict) or not all(
                 isinstance(stages, list) and all(isinstance(stage, str) for stage in stages)
+                and len(set(stages)) == len(stages)
                 for stages in versions.values()
             ):
                 raise AwsDiagnosticError("INVALID_METADATA_RESPONSE")
-            current = sum("AWSCURRENT" in stages for stages in versions.values())
-            previous = sum("AWSPREVIOUS" in stages for stages in versions.values())
-            available = current == 1 and previous <= 1 and not metadata.get("DeletedDate")
+            current_ids = {version for version, stages in versions.items() if "AWSCURRENT" in stages}
+            previous_ids = {version for version, stages in versions.items() if "AWSPREVIOUS" in stages}
+            current, previous = len(current_ids), len(previous_ids)
+            available = (current == 1 and previous <= 1 and not current_ids & previous_ids
+                         and not metadata.get("DeletedDate"))
             rows.append({
                 "target": index, "ok": available,
                 "status": "METADATA_OK" if available else "STAGE_STATE_UNQUALIFIED",
