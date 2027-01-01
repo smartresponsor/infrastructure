@@ -71,6 +71,25 @@ class Profiles(unittest.TestCase):
         bad=copy.deepcopy(m);bad["console"]["privateTunnel"]["token"]="not-admitted"
         with self.assertRaises(api["Refused"]):api["validate"](bad)
 
+    def test_private_loop_consumer_plan(self):
+        m=manifest();del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read-write","loopConsumerPort":3337}
+        p=api["plan"](api["validate"](m))
+        self.assertEqual([x["port"] for x in p["ports"]],[3336,3337])
+        unit=p["coreFiles"]["console-mcp.service"];env=p["coreFiles"]["console-mcp.env"]
+        self.assertIn("LoadCredential=console-loop-token:/etc/console-mcp/credentials.loop-token",unit)
+        self.assertIn("CONSOLE_MCP_LOOP_CONSUMER_PORT='3337'",env)
+        self.assertIn("credentials.loop-token",api["selected_members"](m))
+        for scope,port in (("read",3337),("read-write",3336),("read-write",3335)):
+            bad=copy.deepcopy(m);bad["console"]["privateTunnel"]={"scope":scope,"loopConsumerPort":port}
+            with self.assertRaises(api["Refused"]):api["validate"](bad)
+        hot=runpy.run_path(str(ROOT/"provision/profile-hotfix-private-loop.py"))
+        old=copy.deepcopy(m);del old["console"]["privateTunnel"]["loopConsumerPort"]
+        m["console"]["sourceCommit"]="9"*40;m["console"]["runtimeManifestSha256"]="8"*64
+        hot["validate_update"](old,m)
+        bad=copy.deepcopy(m);bad["console"]["site"]["workspaceRoot"]="/srv/other"
+        with self.assertRaises(ValueError):hot["validate_update"](old,bad)
+        self.assertEqual(api["credential_names"](m),("credentials.token","credentials.loop-token"))
+
     def test_private_doctor(self):
         m=manifest();del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read"}
         tok="a"*64
@@ -191,16 +210,18 @@ class Profiles(unittest.TestCase):
                 with self.assertRaises(api["Refused"]):api["doctor"](m,"x")
 
     def test_fresh_transaction_fixture_no_unselected_mutation(self):
-        for private in (False,True):
-            with self.subTest(private=private):self._transaction_fixture(private)
+        for profile in ("legacy","private","loop"):
+            with self.subTest(profile=profile):self._transaction_fixture(profile)
 
-    def _transaction_fixture(self,private):
+    def _transaction_fixture(self,profile):
+        private=profile!="legacy"
         # Isolated filesystem and mocked host privileges/systemd; no root/systemctl on this machine.
         with tempfile.TemporaryDirectory(prefix="profile-transaction-") as tmp:
             root=Path(tmp);config=root/"config";system=root/"units";system.mkdir();state=root/"state"
             m=manifest();m["console"]["site"]["stateRoot"]=str(state)
             cred="credentials.token" if private else "credentials.env"
-            if private:del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read"}
+            if private:del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read-write" if profile=="loop" else "read"}
+            if profile=="loop":m["console"]["privateTunnel"]["loopConsumerPort"]=3337
             pin="8"*64;calls=[]
             def run(args,**kwargs):
                 calls.append(args)
@@ -214,7 +235,7 @@ class Profiles(unittest.TestCase):
                          "protected_chain":lambda p,**kw:Path(p).lstat(),
                          "verify_unit_syntax":lambda raw:None,
                          "state_dirs":lambda s,uid,gid:state.mkdir(),
-                         "listeners":lambda:{},
+                         "listeners":lambda *a:{},
                          "loaded_core":lambda:{"ActiveState":"inactive"},
                          "doctor":lambda m,pin:{"status":"LOCAL_CORE_READY"},
                          "run":run}
@@ -224,6 +245,9 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(calls,[["/usr/bin/systemctl","daemon-reload"]])
                 self.assertEqual((config/cred).stat().st_mode&0o777,0o600)
                 before=(config/cred).read_bytes()
+                if profile=="loop":
+                    self.assertNotEqual((config/"credentials.loop-token").read_bytes(),before)
+                    self.assertEqual((config/"credentials.loop-token").stat().st_mode&0o777,0o600)
                 if private:
                     self.assertRegex(before,rb"^[0-9a-f]{64}\n$")
                     self.assertNotIn(before.strip(),(config/"console-mcp.env").read_bytes())

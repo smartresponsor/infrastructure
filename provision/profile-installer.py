@@ -104,11 +104,21 @@ def overlap(a, b):
 def private_profile(m):
     return "privateTunnel" in m["console"]
 
+def loop_consumer_port(m):
+    return m["console"].get("privateTunnel",{}).get("loopConsumerPort")
+
 def profile_ports(m):
-    return (PRIVATE_PORT,) if private_profile(m) else LEGACY_PORTS
+    if not private_profile(m):return LEGACY_PORTS
+    return (PRIVATE_PORT,loop_consumer_port(m)) if loop_consumer_port(m) else (PRIVATE_PORT,)
 
 def credential_name(m):
     return "credentials.token" if private_profile(m) else "credentials.env"
+
+def credential_names(m):
+    return (credential_name(m),"credentials.loop-token") if loop_consumer_port(m) else (credential_name(m),)
+
+def selected_members(m):
+    return {"console-mcp.service","console-mcp.env","site.json",*credential_names(m)}
 
 def validate(m):
     shape(m, {"schemaVersion","profiles"}, {"console"})
@@ -152,9 +162,13 @@ def validate(m):
         name(s["desktop"]["username"]); path_value(s["desktop"]["profileRoot"]); path_value(s["desktop"]["nodeExecutable"])
         if "visibleServiceUid" in s["desktop"]:positive(s["desktop"]["visibleServiceUid"])
     if private_profile(m):
-        shape(c["privateTunnel"], {"scope"})
+        shape(c["privateTunnel"], {"scope"}, {"loopConsumerPort"})
         require(s["profile"] == "headless" and profiles == [CORE] and
                 c["privateTunnel"]["scope"] in ("read", "read-write"), "PRIVATE_TUNNEL_PROFILE_INVALID")
+        if "loopConsumerPort" in c["privateTunnel"]:
+            p=loop_consumer_port(m)
+            require(c["privateTunnel"]["scope"]=="read-write" and type(p) is int and 1024<=p<=65535 and p not in PORTS,
+                    "LOOP_CONSUMER_PROFILE_INVALID")
     else:
         oauth = c["oauth"]
         shape(oauth, {"publicOrigin","issuer","audience"}, {"jwksUri"})
@@ -215,6 +229,10 @@ def render_core(m):
             "CANONICAL_CORE_TEMPLATE_DRIFT")
     unit = re.sub("|".join(re.escape(k) for k in pairs), lambda match: pairs[match.group()], template)
     require("@@" not in unit, "UNKNOWN_UNIT_MARKER")
+    if loop_consumer_port(m):
+        unit=unit.replace("LoadCredential=console-private-token:/etc/console-mcp/credentials.token\n",
+                          "LoadCredential=console-private-token:/etc/console-mcp/credentials.token\n"
+                          "LoadCredential=console-loop-token:/etc/console-mcp/credentials.loop-token\n")
     env = {
         "CONSOLE_MCP_MANAGED_RUNTIME":"systemd",
         "CONSOLE_MCP_ROOT":s["deploymentRoot"],
@@ -229,6 +247,8 @@ def render_core(m):
     if private_profile(m):
         env.update({"CONSOLE_MCP_AUTH_MODE":"bearer","CONSOLE_MCP_PRIVATE_TUNNEL":"1",
                     "CONSOLE_MCP_PRIVATE_TUNNEL_SCOPE":c["privateTunnel"]["scope"]})
+        if loop_consumer_port(m):
+            env.update({"CONSOLE_MCP_LOOP_CONSUMER":"1","CONSOLE_MCP_LOOP_CONSUMER_PORT":str(loop_consumer_port(m))})
     else:
         env.update({"CONSOLE_MCP_PUBLIC_ORIGIN":c["oauth"]["publicOrigin"],
                     "CONSOLE_MCP_OAUTH_AUDIENCE":c["oauth"]["audience"],"CONSOLE_MCP_OAUTH_ISSUER":c["oauth"]["issuer"],
@@ -362,16 +382,19 @@ def identity(c):
     run(["/usr/sbin/runuser","-u",u.pw_name,"--","/usr/bin/test","-x",c["nodePath"]])
     return u.pw_uid,g.gr_gid
 
-def listeners():
+def listeners(ports=PORTS):
     output,_=run(["/usr/bin/ss","-H","-ltnp"])
     found={}
     for line in output.splitlines():
         items=line.split()
         if len(items)<5:continue
         addr=items[3];p=addr.rsplit(":",1)[-1]
-        if p.isdecimal() and int(p) in PORTS:
+        if p.isdecimal() and int(p) in ports:
             found.setdefault(int(p),[]).append((addr,line))
     return found
+
+def listeners_for(m):
+    return listeners((*PORTS,loop_consumer_port(m))) if loop_consumer_port(m) else listeners()
 
 def fresh_authority():
     # This CLI only installs onto an unoccupied singleton. Existing protected runtime migration
@@ -405,7 +428,7 @@ def save_journal(j):
     os.replace(tmp,JOURNAL);sync(CONFIG)
 
 def owned_path(key):
-    require(key in ("console-mcp.service","console-mcp.env","credentials.env","credentials.token","site.json"), "JOURNAL_MEMBER_INVALID")
+    require(key in ("console-mcp.service","console-mcp.env","credentials.env","credentials.token","credentials.loop-token","site.json"), "JOURNAL_MEMBER_INVALID")
     return (SYSTEM if key.endswith(".service") else CONFIG)/key
 
 def check_installed(j, partial=False):
@@ -413,7 +436,8 @@ def check_installed(j, partial=False):
             and j["schemaVersion"]==1 and j["phase"] in ("installing","installed","activating","active","rolling-back")
             and type(j["started"]) is bool and type(j["files"]) is dict
             and set(j["files"]) in ({"console-mcp.service","console-mcp.env","site.json","credentials.env"},
-                                    {"console-mcp.service","console-mcp.env","site.json","credentials.token"}),
+                                    {"console-mcp.service","console-mcp.env","site.json","credentials.token"},
+                                    {"console-mcp.service","console-mcp.env","site.json","credentials.token","credentials.loop-token"}),
             "JOURNAL_SCHEMA_INVALID")
     for key, expected in j["files"].items():
         require(type(expected) is str and PIN.fullmatch(expected),"JOURNAL_PIN_INVALID")
@@ -463,12 +487,14 @@ def install(m,pin):
         return {"status":"ALREADY_INSTALLED", "phase": j["phase"]}
     require(not os.path.lexists(CONFIG),"CONFIG_ROOT_OCCUPIED")
     fresh_authority()
+    if loop_consumer_port(m):require(not listeners_for(m),"CONSOLE_PORT_CONFLICT")
     protected_chain(SYSTEM,directory=True)
     verify_release(c);node_check(c["nodePath"],trusted=True)
     uid,gid=identity(c)
     require(not os.path.lexists(c["site"]["stateRoot"]), "STATE_ROOT_ALREADY_EXISTS_OPERATOR_REVIEW_REQUIRED")
     content=render_core(m)
     content[credential_name(m)]=(("" if private_profile(m) else "CONSOLE_MCP_BEARER_TOKEN=")+secrets.token_hex(32)+"\n").encode()
+    if loop_consumer_port(m):content["credentials.loop-token"]=(secrets.token_hex(32)+"\n").encode()
     verify_unit_syntax(content["console-mcp.service"])
     protected_chain(CONFIG.parent,directory=True)
     CONFIG.mkdir(mode=0o755);CONFIG.chmod(0o755)
@@ -476,7 +502,7 @@ def install(m,pin):
              "files":{key:digest(raw) for key,raw in content.items()}}
     write_new(JOURNAL,encode(journal),0o600)
     state_dirs(c["site"],uid,gid)
-    for key in ("site.json","console-mcp.env",credential_name(m),"console-mcp.service"):
+    for key in ("site.json","console-mcp.env",*credential_names(m),"console-mcp.service"):
         write_new(owned_path(key),content[key],0o600 if key.startswith("credentials.") else 0o644)
     run(["/usr/bin/systemctl","daemon-reload"])
     journal["phase"]="installed";save_journal(journal)
@@ -573,7 +599,7 @@ def doctor(m,pin):
     require(fields.get("ActiveState")=="active" and pid.isdecimal() and int(pid)>0
             and fields.get("FragmentPath")==str(SYSTEM/"console-mcp.service"),"LOADED_CORE_UNIT_MISMATCH")
     process_identity(pid,m["console"])
-    current=listeners()
+    current=listeners_for(m)
     require(set(current)==set(profile_ports(m)) and all(addr=="127.0.0.1:"+str(p)
             and re.search(r"\bpid="+pid+r",",row) for p, rows in current.items() for addr,row in rows),
             "LISTENER_SCOPE_OR_PID_MISMATCH")
@@ -599,6 +625,22 @@ def doctor(m,pin):
                 "PRIVATE_AUTHENTICATED_HEALTH_FAILED")
         result={"oauthAuthenticated":"NOT_SELECTED","bearerAuthenticated":[PRIVATE_PORT],
                 "privateCatalogCount":len(tools),"outboundTunnel":"OPERATOR_ENROLLMENT_PENDING"}
+        if loop_consumer_port(m):
+            port=loop_consumer_port(m)
+            raw=read_bounded(CONFIG/"credentials.loop-token",trusted=True,private=True)
+            require(re.fullmatch(rb"[a-f0-9]{64}\n",raw),"LOOP_TOKEN_FORMAT_INVALID")
+            internal=raw.decode().strip()
+            require(internal!=token and request(port,"/mcp",q,token)[0]==401 and request(PRIVATE_PORT,"/mcp",q,internal)[0]==401,
+                    "LOOP_CREDENTIAL_CROSS_PROFILE_DENIAL_FAILED")
+            iprotocol,itools=rpc_list(port,internal)
+            names={"read_.system.console.health","read_.browser.chatgpt.composer.preflight","write.browser.session.input.draft",
+                   "write.browser.session.submit","read_.browser.chatgpt.answer.settle","read_.browser.session.control.inventory",
+                   "write.browser.session.control.copy","write.browser.session.control.activate"}
+            require(len(itools)==len(names) and {t["name"] for t in itools}==names,"LOOP_ATOMIC_CATALOG_INVALID")
+            status,ih=request(port,"/mcp",{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_.system.console.health","arguments":{}}},internal,iprotocol)
+            info=ih.get("result",{}).get("structuredContent",{}) if type(ih) is dict else {}
+            require(status==200 and info.get("ok") is True and info.get("pid")==int(pid),"LOOP_ATOMIC_SAME_PROCESS_REQUIRED")
+            result["loopConsumer"]={"port":port,"catalogCount":len(itools),"authenticated":True,"samePid":True}
     else:
         require(re.fullmatch(rb"CONSOLE_MCP_BEARER_TOKEN=[a-f0-9]{64}\n",token_raw),"CREDENTIAL_FORMAT_INVALID")
         token=token_raw.decode().split("=",1)[1].strip()
@@ -622,7 +664,7 @@ def activate(m,pin):
     verify_release(m["console"]);node_check(m["console"]["nodePath"], trusted=True)
     identity(m["console"])
     require(not os.path.lexists(LEGACY_CONTROLLER), "EXISTING_RELEASE_AUTHORITY")
-    require(not listeners(),"CONSOLE_PORT_CONFLICT")
+    require(not listeners_for(m),"CONSOLE_PORT_CONFLICT")
     # Fresh install starts only its own unit, not enable-on-boot. Startup journal is recorded first.
     state=loaded_core().get("ActiveState")
     require(state=="inactive","UNEXPECTED_CORE_EXISTING_RUNTIME")
@@ -649,7 +691,7 @@ def rollback(m,pin):
     if not os.path.lexists(CONFIG):return {"status":"NO_PROFILE_INSTALLED_NO_MUTATION"}
     j=read_journal(pin)
     require(not os.path.lexists(LEGACY_CONTROLLER), "EXISTING_RELEASE_AUTHORITY")
-    require(set(p.name for p in CONFIG.iterdir())<={"profile-install.json","site.json","console-mcp.env",credential_name(m)},
+    require(set(p.name for p in CONFIG.iterdir())<={"profile-install.json","site.json","console-mcp.env",*credential_names(m)},
             "UNEXPECTED_CONFIG_MEMBER")
     if os.path.lexists(owned_path("console-mcp.service")):
         state,_=run(["/usr/bin/systemctl","is-enabled","console-mcp.service"],accepted=(0,1,3,4))
@@ -661,7 +703,7 @@ def rollback(m,pin):
             active,_=run(["/usr/bin/systemctl","is-active","console-mcp.service"],accepted=(0,3,4))
             require(active in ("inactive","unknown","failed"),"UNEXPECTED_CORE_EXISTING_RUNTIME")
     j["phase"]="rolling-back";j["started"]=False;save_journal(j)
-    for key in ("console-mcp.service","site.json","console-mcp.env",credential_name(m)):
+    for key in ("console-mcp.service","site.json","console-mcp.env",*credential_names(m)):
         target=owned_path(key)
         if os.path.lexists(target):
             require(digest(read_bounded(target,trusted=True,private=key.startswith("credentials.")))==j["files"][key],
