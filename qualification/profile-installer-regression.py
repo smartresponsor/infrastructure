@@ -52,6 +52,46 @@ class Profiles(unittest.TestCase):
             self.assertTrue(all(v["status"]=="NOT_SELECTED" for k,v in p["profiles"].items() if k!="console-core"))
             self.assertEqual([x["port"] for x in p["ports"]],[3333,3334,3335])
 
+    def test_private_plan_no_legacy_ingress(self):
+        m=manifest();del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read"}
+        p=api["plan"](api["validate"](m))
+        self.assertEqual(p["ports"],[{"port":3336,"bind":"127.0.0.1"}])
+        self.assertEqual(p["ingress"],"PRIVATE_OPENAI_TUNNEL")
+        unit=p["coreFiles"]["console-mcp.service"];env=p["coreFiles"]["console-mcp.env"]
+        self.assertIn("LoadCredential=console-private-token:/etc/console-mcp/credentials.token",unit)
+        self.assertNotIn("credentials.env",unit)
+        self.assertIn("CONSOLE_MCP_PRIVATE_TUNNEL_SCOPE='read'",env)
+        self.assertNotIn("CONSOLE_MCP_OAUTH",env)
+        self.assertNotIn("TOKEN",env)
+        self.assertFalse(p["publicIngress"])
+        bad=copy.deepcopy(m);bad["console"]["oauth"]=manifest()["console"]["oauth"]
+        with self.assertRaises(api["Refused"]):api["validate"](bad)
+        bad=copy.deepcopy(m);bad["console"]["privateTunnel"]["scope"]="all"
+        with self.assertRaises(api["Refused"]):api["validate"](bad)
+        bad=copy.deepcopy(m);bad["console"]["privateTunnel"]["token"]="not-admitted"
+        with self.assertRaises(api["Refused"]):api["validate"](bad)
+
+    def test_private_doctor(self):
+        m=manifest();del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read"}
+        tok="a"*64
+        bound={3336:[("127.0.0.1:3336","users:((node,pid=77,fd=3))")]}
+        def req(port,path,body=None,token=None,protocol=None):
+            self.assertEqual(port,3336);self.assertEqual(path,"/mcp")
+            if token!=tok:return 401,None
+            if body["method"]=="initialize":return 200,{"id":1,"result":{"protocolVersion":"2024-11-05"}}
+            if body["method"]=="notifications/initialized":return 202,None
+            if body["method"]=="tools/list":return 200,{"id":2,"result":{"tools":[{"name":"read_.system.console.health","annotations":{"readOnlyHint":True}}]}}
+            return 200,{"id":3,"result":{"structuredContent":{"ok":True}}}
+        with patch.dict(g,{"read_journal":lambda pin:{"phase":"active"},"loaded_core":lambda:{"MainPID":"77","ActiveState":"active","FragmentPath":"/etc/systemd/system/console-mcp.service"},
+                           "listeners":lambda:bound,"process_identity":lambda *a:None,"read_bounded":lambda *a,**k:(tok+"\n").encode(),"request":req}):
+            r=api["doctor"](m,"pin")
+            self.assertEqual(r["oauthAuthenticated"],"NOT_SELECTED")
+            self.assertEqual(r["bearerAuthenticated"],[3336])
+            self.assertEqual(r["privateCatalogCount"],1)
+            self.assertNotIn(tok,json.dumps(r))
+            bound[3334]=[("127.0.0.1:3334","users:((node,pid=77,fd=3))")]
+            with self.assertRaises(api["Refused"]):api["doctor"](m,"pin")
+
     def test_selection_and_explicit_gates(self):
         m=manifest();m["profiles"]=["watchdog"]
         with self.assertRaises(api["Refused"]):api["validate"](m)
@@ -129,7 +169,7 @@ class Profiles(unittest.TestCase):
             if body.get("method")=="notifications/initialized":
                 self.assertEqual(protocol,"2024-11-05");return 202,None
             return 200,{"id":2,"result":{"tools":[{"name":"read.health"}]}}
-        bound={p:[("127.0.0.1:"+str(p),"users:((node,pid=77,fd=3))")] for p in api["PORTS"]}
+        bound={p:[("127.0.0.1:"+str(p),"users:((node,pid=77,fd=3))")] for p in api["LEGACY_PORTS"]}
         with patch.dict(g,{"read_journal":lambda pin:j,"loaded_core":lambda:{"MainPID":"77","ActiveState":"active",
                          "FragmentPath":"/etc/systemd/system/console-mcp.service"},
                          "listeners":lambda:bound,"process_identity":lambda pid,c:None,"read_bounded":lambda *a,**kw:("CONSOLE_MCP_BEARER_TOKEN="+token+"\n").encode(),
@@ -151,10 +191,16 @@ class Profiles(unittest.TestCase):
                 with self.assertRaises(api["Refused"]):api["doctor"](m,"x")
 
     def test_fresh_transaction_fixture_no_unselected_mutation(self):
+        for private in (False,True):
+            with self.subTest(private=private):self._transaction_fixture(private)
+
+    def _transaction_fixture(self,private):
         # Isolated filesystem and mocked host privileges/systemd; no root/systemctl on this machine.
         with tempfile.TemporaryDirectory(prefix="profile-transaction-") as tmp:
             root=Path(tmp);config=root/"config";system=root/"units";system.mkdir();state=root/"state"
             m=manifest();m["console"]["site"]["stateRoot"]=str(state)
+            cred="credentials.token" if private else "credentials.env"
+            if private:del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read"}
             pin="8"*64;calls=[]
             def run(args,**kwargs):
                 calls.append(args)
@@ -176,10 +222,13 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(api["install"](m,pin)["status"],"INSTALLED_NOT_STARTED_NOT_ENABLED")
                 self.assertEqual([p.name for p in system.iterdir()],["console-mcp.service"])
                 self.assertEqual(calls,[["/usr/bin/systemctl","daemon-reload"]])
-                self.assertEqual((config/"credentials.env").stat().st_mode&0o777,0o600)
-                before=(config/"credentials.env").read_bytes()
+                self.assertEqual((config/cred).stat().st_mode&0o777,0o600)
+                before=(config/cred).read_bytes()
+                if private:
+                    self.assertRegex(before,rb"^[0-9a-f]{64}\n$")
+                    self.assertNotIn(before.strip(),(config/"console-mcp.env").read_bytes())
                 self.assertEqual(api["install"](m,pin)["status"],"ALREADY_INSTALLED")
-                self.assertEqual((config/"credentials.env").read_bytes(),before)
+                self.assertEqual((config/cred).read_bytes(),before)
                 self.assertEqual(api["activate"](m,pin)["status"],"LOCAL_CORE_READY")
                 self.assertIn(["/usr/bin/systemctl","start","console-mcp.service"],calls)
                 self.assertEqual(api["rollback"](m,pin)["status"],"ROLLED_BACK_OWN_PROFILE")
@@ -197,9 +246,12 @@ class Profiles(unittest.TestCase):
             p=Path(d);droot=p/"runtime";droot.mkdir();(droot/"dist").mkdir();(droot/"dist/index.js").write_text("")
             w=p/"workspace";w.mkdir()
             m=manifest(user="nobody",owner=1,uid=65534,gid=65534,workspace=str(w),deploy=str(droot),node=str(Path(node).resolve()))
-            unit=p/"console-mcp.service";unit.write_bytes(api["render_core"](api["validate"](m))[unit.name])
-            check=subprocess.run([binary,"verify",str(unit)],capture_output=True,text=True,timeout=20)
-            self.assertEqual(check.returncode,0,check.stderr)
+            unit=p/"console-mcp.service"
+            for private in (False,True):
+                if private:del m["console"]["oauth"];m["console"]["privateTunnel"]={"scope":"read"}
+                unit.write_bytes(api["render_core"](api["validate"](m))[unit.name])
+                check=subprocess.run([binary,"verify",str(unit)],capture_output=True,text=True,timeout=20)
+                self.assertEqual(check.returncode,0,check.stderr)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
