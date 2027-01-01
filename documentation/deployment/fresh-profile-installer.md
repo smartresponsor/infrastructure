@@ -236,3 +236,45 @@ then verify the actual new site's health call through ChatGPT. Record local
 and end-to-end evidence separately. This installer does not start or enable
 the tunnel service, alter any active Console deployment or replace existing
 public ingress. Native qualification is required before changing a live site.
+
+### Optional internal Loop MCP consumer
+
+A private read-write core may additionally select the internal atomic consumer
+in its nonsecret manifest, e.g. `"privateTunnel": {"scope":"read-write","loopConsumerPort":3337}`.
+The selected site port must be unused and not a reserved legacy/primary port.
+The installer renders the second local listener and independent protected
+`credentials.loop-token` using systemd LoadCredential. No public ingress is
+provisioned. Doctor checks cross-token denial, exactly eight atomic/status
+tools, and authenticated health from the same Console PID, in addition to the
+unchanged external private path.
+
+For an already installed private read-write core, the narrowly scoped
+`profile-hotfix-private-loop.py` is a direct owner maintenance path (not a
+release broker). It permits only a version/pin change plus explicit addition
+of this one consumer, preserving site, service account, workspace, external
+token and boot links. Stage an independently sealed approved candidate at an
+absent `.console-loop-candidate-*` sibling of the existing deployment.
+Supply protected old and new manifests, the staged root, the existing private
+Console tunnel unit and its loopback health port. Example:
+
+```sh
+sudo -n /usr/bin/python3 -I -B /approved/admin/provision/profile-hotfix-private-loop.py \
+  --old /root/current-manifest.json --new /root/loop-manifest.json \
+  --stage /opt/.console-loop-candidate-example \
+  --tunnel-unit console-site-tunnel.service --tunnel-health-port 18770
+```
+
+The tool checks current journal/release and authenticated idle health,
+validates the candidate seal and existing tunnel dependency, retains the
+old artifact/config/journal in a protected backup, stops only the selected
+Console core (and its dependent tunnel), switches the exact candidate,
+performs authenticated local and tunnel readiness checks and restores the
+prior pinned files/runtime on failure. The prior external credential and
+enablement are preserved. The backup phase marker remains available for
+operator recovery after an interrupted process; the script never deletes old
+runtime state or attempts a second owner. This is scoped to the specific
+private Loop consumer addition, not a general production update or permission
+to bypass release checks. A native short restart is required; other services
+are not started or stopped. The Loop MCP consumer must receive its separately
+protected local credential through owner-controlled provisioning, not an API key
+or an existing ChatGPT bearer.
