@@ -58,7 +58,9 @@ unprivileged mode proves that unsealed artifacts are refused.
 
 ## M9: canonical systemd installer source qualification
 
-The existing installer is `provision/install-systemd.sh`. Its five unit
+The historical source-preview renderer is `provision/install-systemd.sh`.
+For fresh headless Linux nodes see the [profile installer](fresh-profile-installer.md) (MCPP-39);
+legacy no-argument coupled installation is retired. Its five unit
 templates are sourced from this repository's `service/` directory, not
 from Console. Explicitly select a reviewed Console source checkout for
 environment examples via CONSOLE_MCP_SOURCE_ROOT. CONSOLE_MCP_ROOT
@@ -74,10 +76,9 @@ with the intended absolute paths exported:
 The regression uses scratch copies, tests that a missing canonical unit
 cannot fall back to a stale Console template, and rejects missing source
 selection. No privileged host commands or systemd state changes occur.
-This is not native installation acceptance. The historical install branch
-still contains legacy account/ACL provisioning; do not run it against
-the current host until that branch is reconciled with the single-owner
-and sealed release contracts. The source fix does not authorize a new
+This is not native installation acceptance. The historical mutating branch has been retired.
+The fresh-profile installer is a separate lane and must not replace the
+existing protected release authority. The source fix does not authorize a new
 installation or replace existing deployment admission. The Console-only
 CI no longer tests an embedded installer; this separate Infrastructure
 qualification is required for installer changes.
