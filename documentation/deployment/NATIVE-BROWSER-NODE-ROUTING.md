@@ -96,3 +96,25 @@ All five R730 scripts are immutable execution evidence, not a generic
 deployment authority. Their exact bytes match the scripts staged and used
 during site rollout. A subsequent release should generate new explicit
 artifact pins and expected baseline rather than mutate these historical files.
+
+
+## Shared CDP attach hotfix (#70)
+
+The fresh installer now pins Browser `6399fa7c4ae26ddc2167b1acf3b0f3c18caef5ad`,
+tree `5cb1fad68e0e033cd0b3f2f5e9f3ef84bab40ff5`, archive SHA256
+`2988724baaf66581588dc86459f22071adf96e9dff430bd02fcd39ba80217245`.
+Console #731 and the 23-tool native contract remain unchanged. The worker
+uses Playwright `noDefaults` for existing Edge profiles and retains typed
+attachment-stage evidence. 70/70 worker tests and isolated real Edge
+13-tab reconnect (302 ms, browser preserved) passed on Ubuntu Gold.
+
+For R730 nodes already on #69, the explicit prepared worker-only upgrade
+is `install/site/r730/upgrade-attach-worker.sh ARTIFACT_DIR`, script SHA256
+`9e7bf9f1ca9fd25d7d497f73142d014ba384295f37ebdef6bd98493506367bfb`.
+It preserves Console, Edge profile and existing admission policy; run
+between workflows. All four native nodes demonstrated successful exact
+bind (`VISIBLE_TARGET_BOUND`, both readiness flags true) and successful
+read-only DOM capture before the update. Read-only captures intentionally
+return `BACKGROUND_TARGET_BOUND` even after exact foreground binding; this
+is not a failed mutation or native-window proof. Live #70 rollout is
+tracked separately, not implied by the pinned installer.

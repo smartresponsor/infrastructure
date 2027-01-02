@@ -12,7 +12,7 @@ RETIRE_FIXTURE=$5
 [[ $EXPECTED_NODE =~ ^[a-zA-Z0-9._-]{1,80}$ && $RETIRE_FIXTURE =~ ^[01]$ ]]
 BASE=/opt/console-mcp-deploy
 CSHA=480a55d52d435bf943dd5a00fed67c2ca100477c
-BSHA=a890f866787f4d7147fd3591dc902d4c05890dad
+BSHA=6399fa7c4ae26ddc2167b1acf3b0f3c18caef5ad
 R=$BASE/releases/$CSHA
 # Existing sealed-pair layout is retained for the existing canonical wrapper.
 B=$BASE/browsing-releases/$CSHA/$BSHA
@@ -92,7 +92,7 @@ install -m 600 "$ART/console.tar.gz" "$tmp/console.tar.gz"
 install -m 600 "$ART/browser.tar.gz" "$tmp/browser.tar.gz"
 (cd "$tmp"; sha256sum -c --quiet <<'EOF'
 6b67a1389eff54c90d20a576db00e9a2d3022bfb0e89779f0b126a39bdd72eda  console.tar.gz
-25e6dd0057ba3066496fa89ac3bfe4baabf170450ad55ef464c157b68ae9c6b3  browser.tar.gz
+2988724baaf66581588dc86459f22071adf96e9dff430bd02fcd39ba80217245  browser.tar.gz
 EOF
 )
 python3 -I -B - "$tmp" "$CSHA" "$BSHA" <<'PY'
@@ -103,7 +103,7 @@ for n,sha in zip(('console','browser'),sys.argv[2:]):
  with tarfile.open(d/(n+'.tar.gz'),'r:gz') as t:t.extractall(r,filter='data')
  m=json.loads((r/'artifact-release.json').read_text());assert m['source_sha']==sha
  if n=='console':assert m['source_tree']=='092baf87753fae7b9ced135e6db3c180c65b388f'
- else:assert m['source_tree']=='22356ca9992d88054b0ef1f4bddf9cad8f58fc9f'
+ else:assert m['source_tree']=='5cb1fad68e0e033cd0b3f2f5e9f3ef84bab40ff5'
  subprocess.run(['sha256sum','-c','--quiet','SHA256SUMS'],cwd=r,check=True)
  observed={}
  for dp,ds,fs in os.walk(r,followlinks=False):
