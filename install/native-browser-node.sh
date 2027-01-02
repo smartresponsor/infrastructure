@@ -11,7 +11,7 @@ EXPECTED_NODE=$4
 RETIRE_FIXTURE=$5
 [[ $EXPECTED_NODE =~ ^[a-zA-Z0-9._-]{1,80}$ && $RETIRE_FIXTURE =~ ^[01]$ ]]
 BASE=/opt/console-mcp-deploy
-CSHA=cb2574a05e99473eff3cf9aa3448d538b0787fb9
+CSHA=4cf420cc391872008b399d042d29a610377ac999
 BSHA=ffdeb2b644e4a3cfd64a3496c8b261cf8135ae77
 R=$BASE/releases/$CSHA
 # Existing sealed-pair layout is retained for the existing canonical wrapper.
@@ -91,7 +91,7 @@ trap rollback EXIT
 install -m 600 "$ART/console.tar.gz" "$tmp/console.tar.gz"
 install -m 600 "$ART/browser.tar.gz" "$tmp/browser.tar.gz"
 (cd "$tmp"; sha256sum -c --quiet <<'EOF'
-e07767087fbde7eae7e559f67056d480d0b32952c80a3079213f27d8d3e7959e  console.tar.gz
+730db39aeadd66f3bb66a0b9ffe0d43288f1950ced9838a3bb2a6ac3b22d2d50  console.tar.gz
 b530a6c2ad41e01a2b15d51c57acedc537432f1a4ce614102099cd23082a36c9  browser.tar.gz
 EOF
 )
