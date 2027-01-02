@@ -1,7 +1,8 @@
 # Portable Watchdog profile (MCPP-41)
 
-Source: smartresponsor/watchdog master cf30dbfaf00762c6cc9e66fe6baedb805bfb62db, PR #4.
+Source: smartresponsor/watchdog master 64e32bf65fc04f1281020bda28427bc7531b632f, PRs #4 and #5.
 The Watchdog is an independent unprivileged systemd timer and observer;
+a dedicated locally allocated non-login mcp-watchdog user has no supplemental groups;
 the operator-owned site manifest supplies unit names and local readiness
 ports. Install with the pinned source files and an explicit local site
 inventory using `bash install/site-watchdog.sh SOURCE_DIR SITE_JSON`
