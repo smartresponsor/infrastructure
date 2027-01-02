@@ -11,7 +11,7 @@ EXPECTED_NODE=$4
 RETIRE_FIXTURE=$5
 [[ $EXPECTED_NODE =~ ^[a-zA-Z0-9._-]{1,80}$ && $RETIRE_FIXTURE =~ ^[01]$ ]]
 BASE=/opt/console-mcp-deploy
-CSHA=4cf420cc391872008b399d042d29a610377ac999
+CSHA=b73d54a47c50c2c36ef81b5ef152325def92d717
 BSHA=ffdeb2b644e4a3cfd64a3496c8b261cf8135ae77
 R=$BASE/releases/$CSHA
 # Existing sealed-pair layout is retained for the existing canonical wrapper.
@@ -91,7 +91,7 @@ trap rollback EXIT
 install -m 600 "$ART/console.tar.gz" "$tmp/console.tar.gz"
 install -m 600 "$ART/browser.tar.gz" "$tmp/browser.tar.gz"
 (cd "$tmp"; sha256sum -c --quiet <<'EOF'
-730db39aeadd66f3bb66a0b9ffe0d43288f1950ced9838a3bb2a6ac3b22d2d50  console.tar.gz
+ddc34c6ab3fed0d035d684497b6d21e5882b94d109b8c69908596c23f60e439c  console.tar.gz
 b530a6c2ad41e01a2b15d51c57acedc537432f1a4ce614102099cd23082a36c9  browser.tar.gz
 EOF
 )
@@ -102,6 +102,7 @@ for n,sha in zip(('console','browser'),sys.argv[2:]):
  r=d/n;r.mkdir()
  with tarfile.open(d/(n+'.tar.gz'),'r:gz') as t:t.extractall(r,filter='data')
  m=json.loads((r/'artifact-release.json').read_text());assert m['source_sha']==sha
+ if n=='console':assert m['source_tree']=='cef8ac185caae9d8ebc18226a17b773f2a805324'
  subprocess.run(['sha256sum','-c','--quiet','SHA256SUMS'],cwd=r,check=True)
  observed={}
  for dp,ds,fs in os.walk(r,followlinks=False):
@@ -272,6 +273,8 @@ WantedBy=multi-user.target
 UNIT
 chmod 644 "$U" "$V" "$A" "$AUTO"
 # Canonical user verifier, canonical local worker, canonical Console runtime.
+# Native worker requires the Browser artifact under the selected Console SHA.
+runuser -u console-mcp-visible -- env BROWSER_MCP_CONSOLE_ROOT="$R" BROWSER_MCP_VISIBLE_WORKER_ENTRY="$B/playwright-worker/src/worker.js" /usr/bin/python3 -B "$R/ops/ubuntu/script/visible-worker.py" --check-release
 systemd-analyze verify "$U" "$V"
 "${UR[@]}" systemctl --user daemon-reload
 "${UR[@]}" systemctl --user start console-mcp-desktop-agent.service

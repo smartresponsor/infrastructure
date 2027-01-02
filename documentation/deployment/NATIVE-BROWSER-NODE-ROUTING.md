@@ -33,3 +33,35 @@ contract; Windows and additional desktop environments are separate profiles.
 
 ## Default-screen portability hotfix
 Desktop's local XFCE terminal used `:0.0` in the same session as `:0`. Console #729 (`4cf420cc391872008b399d042d29a610377ac999`) normalizes only equivalent local default-screen notation, with 17/17 regressions and the live Desktop read-only session probe passing. The portable fresh installer now pins this Console archive (`730db39aeadd66f3bb66a0b9ffe0d43288f1950ced9838a3bb2a6ac3b22d2d50`). The original R730 site script remains pinned to #728 for the completed Outreach/Fundraising installations; the exact Desktop retry script is separately pinned to #729. Browser contract and worker bytes are unchanged.
+
+
+## Automatic foreground recovery hotfix (#730)
+
+The portable fresh installer now uses Console
+`b73d54a47c50c2c36ef81b5ef152325def92d717`, tree
+`cef8ac185caae9d8ebc18226a17b773f2a805324`, archive SHA256
+`ddc34c6ab3fed0d035d684497b6d21e5882b94d109b8c69908596c23f60e439c`.
+The Browser archive and its SHA256 remain unchanged. Existing graphical
+nodes at the #728 or #729 baseline use
+`install/site/r730/upgrade-native-foreground-pair.sh ARTIFACT_DIR`
+(the exact applied script SHA256 is
+`220c9dab76541707e864e741b0e975bcbc5c051e3ab93c40f4406284bdfa7838`).
+The directory contains both archives. The upgrade retains both old
+release directories and root-only configuration backups.
+
+The worker path is paired with the Console release SHA even when Browser
+bytes are unchanged. The installer materializes both immutable release
+paths, changes only the exact existing Console and paired Browser path
+references, and runs the canonical worker `--check-release` as its
+service identity before starting it. A previously retained candidate is
+accepted only if its contents and custody match the pinned archives.
+The first Desktop attempt rolled back because the worker path still
+referred to the old pair; the corrected script passed on all four nodes.
+No Edge process was restarted. Native focus and read-only fixture capture
+passed on Desktop, Outreach and Fundraising. Career runtime health passed;
+its in-progress real application was left untouched.
+
+The fresh installer remains node-parameterized. Historical per-site
+install/activation scripts remain pinned to the releases actually used.
+The ordinary hotfix operation does not require Release Broker or a new
+browser profile.
