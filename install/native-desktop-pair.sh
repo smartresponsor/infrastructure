@@ -8,7 +8,7 @@ ART=$1
 NODE=$2
 W=$3
 BASE=/opt/console-mcp-deploy
-CSHA=a6a1b927e00c47c3a5f1eb3da601edec103c35a8
+CSHA=01e9b39386b43b2b33adb6bb56a30f4a96ed40ec
 BSHA=6fa86e5d9ade157b277b034f9507bbfe5cc0e283
 R=$BASE/releases/$CSHA
 # Existing sealed-pair layout is retained for the existing canonical wrapper.
@@ -76,7 +76,7 @@ trap rollback EXIT
 install -m 600 "$ART/console.tar.gz" "$tmp/console.tar.gz"
 install -m 600 "$ART/browser.tar.gz" "$tmp/browser.tar.gz"
 (cd "$tmp"; sha256sum -c --quiet <<'EOF'
-cdd429fdd2689416b2610d348201431b31b233b720a8a9e11802120dc9e33a04  console.tar.gz
+5cd109d0e756366c2e007e43e3fac70b236f6fc3c642116bf0e6e3b9435f5652  console.tar.gz
 9185a60fbf50413a200643d54ad83ac50945d549598775fb2cf79fd71028d0a5  browser.tar.gz
 EOF
 )
