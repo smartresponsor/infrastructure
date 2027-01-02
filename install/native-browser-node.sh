@@ -11,8 +11,8 @@ EXPECTED_NODE=$4
 RETIRE_FIXTURE=$5
 [[ $EXPECTED_NODE =~ ^[a-zA-Z0-9._-]{1,80}$ && $RETIRE_FIXTURE =~ ^[01]$ ]]
 BASE=/opt/console-mcp-deploy
-CSHA=b73d54a47c50c2c36ef81b5ef152325def92d717
-BSHA=ffdeb2b644e4a3cfd64a3496c8b261cf8135ae77
+CSHA=480a55d52d435bf943dd5a00fed67c2ca100477c
+BSHA=a890f866787f4d7147fd3591dc902d4c05890dad
 R=$BASE/releases/$CSHA
 # Existing sealed-pair layout is retained for the existing canonical wrapper.
 B=$BASE/browsing-releases/$CSHA/$BSHA
@@ -91,8 +91,8 @@ trap rollback EXIT
 install -m 600 "$ART/console.tar.gz" "$tmp/console.tar.gz"
 install -m 600 "$ART/browser.tar.gz" "$tmp/browser.tar.gz"
 (cd "$tmp"; sha256sum -c --quiet <<'EOF'
-ddc34c6ab3fed0d035d684497b6d21e5882b94d109b8c69908596c23f60e439c  console.tar.gz
-b530a6c2ad41e01a2b15d51c57acedc537432f1a4ce614102099cd23082a36c9  browser.tar.gz
+6b67a1389eff54c90d20a576db00e9a2d3022bfb0e89779f0b126a39bdd72eda  console.tar.gz
+25e6dd0057ba3066496fa89ac3bfe4baabf170450ad55ef464c157b68ae9c6b3  browser.tar.gz
 EOF
 )
 python3 -I -B - "$tmp" "$CSHA" "$BSHA" <<'PY'
@@ -102,7 +102,8 @@ for n,sha in zip(('console','browser'),sys.argv[2:]):
  r=d/n;r.mkdir()
  with tarfile.open(d/(n+'.tar.gz'),'r:gz') as t:t.extractall(r,filter='data')
  m=json.loads((r/'artifact-release.json').read_text());assert m['source_sha']==sha
- if n=='console':assert m['source_tree']=='cef8ac185caae9d8ebc18226a17b773f2a805324'
+ if n=='console':assert m['source_tree']=='092baf87753fae7b9ced135e6db3c180c65b388f'
+ else:assert m['source_tree']=='22356ca9992d88054b0ef1f4bddf9cad8f58fc9f'
  subprocess.run(['sha256sum','-c','--quiet','SHA256SUMS'],cwd=r,check=True)
  observed={}
  for dp,ds,fs in os.walk(r,followlinks=False):
@@ -299,8 +300,8 @@ for i in range(20):
  except OSError:time.sleep(1)
 else:raise RuntimeError('CONSOLE_LOCAL_NOT_READY')
 tools=lst['tools'];names={t['name'] for t in tools}
-required={'read_.web.browser.targets','write.web.browser.bind','write.web.target.open','write.web.job.open','read_.web.chatgpt.snapshot','read_.web.page.capture','read_.web.page.capture.dom','read_.web.page.capture.form','read_.web.page.wait','read_.web.form.inspect','write.web.page.click','read_.web.form.extract','write.web.form.proposal.preview','write.web.form.fill','write.web.form.upload','write.web.form.review.snapshot','write.web.form.submit'}
-assert len(tools)==len(names)==20 and required<=names and all('unavailable because' not in t['description'].lower() for t in tools if t['name'] in required)
+required={'read_.web.browser.targets','write.web.browser.bind','write.web.target.open','write.web.job.open','read_.web.chatgpt.snapshot','read_.web.page.capture','read_.web.page.capture.dom','read_.web.page.capture.form','read_.web.page.wait','read_.web.form.inspect','read_.web.page.viewport','read_.web.page.element.inspect','write.web.page.scroll','write.web.page.click','read_.web.form.extract','write.web.form.proposal.preview','write.web.form.fill','write.web.form.upload','write.web.form.review.snapshot','write.web.form.submit'}
+assert len(tools)==len(names)==23 and required<=names and all('unavailable because' not in t['description'].lower() for t in tools if t['name'] in required)
 print('NATIVE_CONSOLE_20_TOOL_PROJECTION_PASS')
 r=rpc('tools/call',{'name':'read_.web.browser.targets','arguments':{'browserSession':'visible'}})
 v=r.get('structuredContent') or json.loads(r['content'][0]['text'])

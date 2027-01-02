@@ -65,3 +65,34 @@ The fresh installer remains node-parameterized. Historical per-site
 install/activation scripts remain pinned to the releases actually used.
 The ordinary hotfix operation does not require Release Broker or a new
 browser profile.
+
+
+## Viewport atomics and cookie worker parity
+
+Fresh native installer pins Console 480a55d52d435bf943dd5a00fed67c2ca100477c
+(#731; archive SHA256 6b67a1389eff54c90d20a576db00e9a2d3022bfb0e89779f0b126a39bdd72eda)
+and Browser a890f866787f4d7147fd3591dc902d4c05890dad
+(#69; archive SHA256 25e6dd0057ba3066496fa89ac3bfe4baabf170450ad55ef464c157b68ae9c6b3).
+The exact native local contract now has 23 tools.
+
+For already installed R730 #730 nodes, the historical
+rollout-native-viewport.sh and its three associated site scripts reproduce
+the verified coordinated #731/#68 rollout. They pin the intermediate Browser
+archive, stop the node adapter and reject active leases, update the native
+relay and worker together, verify the exact catalog before Control activation,
+and restore the previously selected pair if a node or Control activation fails.
+Do not use historical site scripts for a fresh installation.
+
+After the #731/#68 baseline, upgrade-cookie-worker.sh reproduces the verified
+Browser-only #69 update: preserve the Console runtime, Edge and browser profile,
+validate the new paired directory and unchanged domain definitions, drain the
+node adapter, restart only the local Browser worker and verify the exact child.
+All four R730 worker upgrades and Console/Edge PID continuity were verified.
+The Control consumer and Browser catalog are unchanged by cookie parity.
+Fresh install syntax checked; no additional live installation or restart
+was performed when recording this source update.
+
+All five R730 scripts are immutable execution evidence, not a generic
+deployment authority. Their exact bytes match the scripts staged and used
+during site rollout. A subsequent release should generate new explicit
+artifact pins and expected baseline rather than mutate these historical files.
