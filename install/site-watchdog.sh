@@ -13,6 +13,8 @@ T=/etc/systemd/system/mcp-site-watchdog.timer
 for p in "$R" "$C" "$S" "$T"; do
   [[ ! -e "$p" && ! -L "$p" ]] || { echo "EXISTING_PATH:$p"; exit 1; }
 done
+! getent passwd mcp-watchdog >/dev/null || { echo EXISTING_WATCHDOG_USER; exit 1; }
+! getent group mcp-watchdog >/dev/null || { echo EXISTING_WATCHDOG_GROUP; exit 1; }
 for u in mcp-site-watchdog.service mcp-site-watchdog.timer; do
   [[ $(systemctl show "$u" -p LoadState --value) == not-found ]] || { echo "EXISTING_UNIT:$u"; exit 1; }
 done
@@ -24,6 +26,8 @@ done
 tmp=$(mktemp -d /opt/.mcp-watchdog-install.XXXXXX)
 committed=0
 created=0
+new_user=0
+new_group=0
 cleanup(){
   local rc=$?
   trap - EXIT
@@ -33,6 +37,10 @@ cleanup(){
     rm -f "$S" "$T"
     rm -rf "$R" "$C"
     systemctl daemon-reload
+  fi
+  if (( ! committed )); then
+    if (( new_user )); then userdel mcp-watchdog || true; fi
+    if (( new_group )); then getent group mcp-watchdog >/dev/null && groupdel mcp-watchdog || true; fi
   fi
   rm -rf "$tmp"
   exit "$rc"
@@ -48,7 +56,7 @@ install -m 600 "$site" "$tmp/site.json"
   cd "$tmp"
   sha256sum -c --quiet <<'EOF'
 8e66bd16cb4375311202b3a1b281876f899eac7aacbbaf93e05e0e87ac13333a  site-watchdog.py
-cc7988269597319b816485d9277612e45566985527247ec335236561217f1d23  mcp-site-watchdog.service
+aeece4faebbd0e8d6701298df3c5031ef301995260182d78b58fb43c9ff69636  mcp-site-watchdog.service
 e367319e44a9129cbb28c390e0846f3c94edddba64bd7f46b5bf74efcd3be3f4  mcp-site-watchdog.timer
 EOF
 )
@@ -66,6 +74,11 @@ assert status["status"]=="HEALTHY",status
 (base/"broker-mode.json").write_text(json.dumps(mode)+"\n")
 print("WATCHDOG_SITE_BASELINE_PASS",len(rows))
 PY
+groupadd --system mcp-watchdog
+new_group=1
+useradd --system --gid mcp-watchdog --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin mcp-watchdog
+new_user=1
+[[ $(id -Gn mcp-watchdog) == mcp-watchdog ]]
 created=1
 install -d -o root -g root -m 755 "$R" "$C"
 install -o root -g root -m 644 "$tmp/site-watchdog.py" "$R/site-watchdog.py"
@@ -75,6 +88,7 @@ install -o root -g root -m 644 "$tmp/mcp-site-watchdog.service" "$S"
 install -o root -g root -m 644 "$tmp/mcp-site-watchdog.timer" "$T"
 systemd-analyze verify "$S" "$T"
 systemctl daemon-reload
+systemctl reset-failed mcp-site-watchdog.service || true
 systemctl start mcp-site-watchdog.service
 systemctl enable --now mcp-site-watchdog.timer
 systemctl is-enabled --quiet mcp-site-watchdog.timer
