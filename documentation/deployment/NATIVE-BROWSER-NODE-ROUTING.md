@@ -30,3 +30,6 @@ Vikunja migration task. The generic installer uses an explicit node ID and
 retirement flag instead of a machine-name allowlist. It targets the existing
 Linux native graphical profile, with the canonical 9224/8793 local worker
 contract; Windows and additional desktop environments are separate profiles.
+
+## Default-screen portability hotfix
+Desktop's local XFCE terminal used `:0.0` in the same session as `:0`. Console #729 (`4cf420cc391872008b399d042d29a610377ac999`) normalizes only equivalent local default-screen notation, with 17/17 regressions and the live Desktop read-only session probe passing. The portable fresh installer now pins this Console archive (`730db39aeadd66f3bb66a0b9ffe0d43288f1950ced9838a3bb2a6ac3b22d2d50`). The original R730 site script remains pinned to #728 for the completed Outreach/Fundraising installations; the exact Desktop retry script is separately pinned to #729. Browser contract and worker bytes are unchanged.
